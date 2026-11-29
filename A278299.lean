@@ -86,20 +86,26 @@ def target (k : Nat) := 4*(k*k) + 7*k + 4
 /-- The statement under investigation. -/
 def Conjecture : Prop := ∀ k, IsMinimum (4*k+3) (target k)
 
+private theorem perm_append_excess {xs ys : List Pair} (nd : xs.Nodup)
+    (inc : ∀ p ∈ xs, p ∈ ys) : ∃ extra, (xs ++ extra).Perm ys := by
+  letI : BEq Pair := instBEqOfDecidableEq
+  induction xs generalizing ys with
+  | nil => exact ⟨ys,.refl _⟩
+  | cons p ps ih =>
+    obtain ⟨absent,nd⟩ := List.nodup_cons.mp nd
+    have mem := inc p (by simp)
+    obtain ⟨extra,rest⟩ := ih (ys := ys.erase p) nd (by
+      intro q h
+      have ne : q ≠ p := by rintro rfl; exact absent h
+      exact (List.mem_erase_of_ne ne).mpr (inc q (by simp [h])))
+    exact ⟨extra,List.cons_perm_iff_perm_erase.mpr ⟨mem,rest⟩⟩
+
 private theorem subset_length {xs ys : List Pair} (uniq : xs.Nodup)
     (inc : ∀ p ∈ xs, p ∈ ys) : xs.length ≤ ys.length := by
-  induction xs generalizing ys with
-  | nil => simp
-  | cons p ps ih =>
-    obtain ⟨absent, uniq⟩ := List.nodup_cons.mp uniq
-    have hp := inc p (by simp)
-    have small := ih (ys := ys.erase p) uniq (by
-      intro q hq
-      have hne : q ≠ p := by rintro rfl; exact absent hq
-      exact (List.mem_erase_of_ne hne).mpr (inc q (by simp [hq])))
-    have len := List.length_erase_of_mem hp
-    have pos : 0 < ys.length := List.length_pos_of_mem hp
-    simp only [List.length_cons]; omega
+  obtain ⟨extra,perm⟩ := perm_append_excess uniq inc
+  have len := perm.length_eq
+  simp only [List.length_append] at len
+  omega
 
 private theorem required_nodup (n : Nat) : (required n).Nodup := by
   induction n with
@@ -149,7 +155,8 @@ private theorem between_bound (r s : Row) :
       by_cases ha : a = 0 <;> by_cases hb : b = 0 <;>
         simp [between, edge, cells, ha, hb] <;> omega
 
-private def height : Board → Nat
+/-- Number of rows containing at least one occupied cell. -/
+def height : Board → Nat
   | [] => 0
   | r :: rs => (if cells r = 0 then 0 else 1) + height rs
 
@@ -253,28 +260,207 @@ theorem edge_count_at_target (k : Nat) (b : Board) (ok : Solves (4*k+3) b)
   unfold target at size
   exact ⟨subset_length (required_nodup _) ok.2.2, by omega⟩
 
-private theorem perm_of_full_coverage {xs ys : List Pair} (nd : xs.Nodup)
-    (inc : ∀ p ∈ xs, p ∈ ys) (len : xs.length = ys.length) : xs.Perm ys := by
-  letI : BEq Pair := instBEqOfDecidableEq
-  induction xs generalizing ys with
-  | nil => cases ys <;> simp_all
-  | cons p ps ih =>
-    obtain ⟨absent,nd⟩ := List.nodup_cons.mp nd
-    have mem := inc p (by simp)
-    apply List.cons_perm_iff_perm_erase.mpr
-    refine ⟨mem,ih nd ?_ ?_⟩
-    · intro q h
-      have ne : q ≠ p := by rintro rfl; exact absent h
-      exact (List.mem_erase_of_ne ne).mpr (inc q (by simp [h]))
-    · rw [List.length_erase_of_mem mem]
-      simp at len
+/-- The number of maximal consecutive runs of occupied cells in a line.
+Each run is counted at its last cell. -/
+def rowRuns : Row → Nat
+  | [] => 0
+  | a :: xs => (if a ≠ 0 ∧ xs.headD 0 = 0 then 1 else 0) + rowRuns xs
+
+def lineRuns : Board → Nat
+  | [] => 0
+  | r :: rs => rowRuns r + lineRuns rs
+
+private theorem across_runs (r : Row) : (across r).length + rowRuns r = cells r := by
+  induction r with
+  | nil => rfl
+  | cons a xs ih =>
+    cases xs with
+    | nil => by_cases h : a = 0 <;> simp [across,rowRuns,cells,h]
+    | cons b ys =>
+      change (edge a b ++ across (b::ys)).length +
+        ((if a ≠ 0 ∧ b = 0 then 1 else 0) + rowRuns (b::ys)) = (if a = 0 then 0 else 1) + cells (b::ys)
+      by_cases ha : a = 0 <;> by_cases hb : b = 0 <;> simp [edge,ha,hb] at * <;> omega
+
+private theorem horizontal_runs (b : Board) :
+    (horizontal b).length + lineRuns b = area b := by
+  induction b with
+  | nil => rfl
+  | cons r rs ih =>
+    have h := across_runs r
+    simp only [horizontal,List.length_append,lineRuns,area]; omega
+
+private def firstColumn (b : Board) : Row := b.map (fun r => r.headD 0)
+private def dropColumn (b : Board) : Board := b.map List.tail
+
+private def columnsAux : Nat → Board → Board
+  | 0, _ => []
+  | w+1, b => firstColumn b :: columnsAux w (dropColumn b)
+
+/-- Vertical lines of a ragged board. Missing entries are padded with zero. -/
+def columns (b : Board) : Board :=
+  columnsAux (b.foldr (fun r w => max r.length w) 0) b
+
+private theorem rows_fit (b : Board) (r : Row) (h : r ∈ b) :
+    r.length ≤ b.foldr (fun s w => max s.length w) 0 := by
+  induction b with
+  | nil => contradiction
+  | cons t ts ih =>
+    cases List.mem_cons.mp h with
+    | inl e => subst t; exact Nat.le_max_left _ _
+    | inr hr => exact Nat.le_trans (ih hr) (Nat.le_max_right _ _)
+
+private theorem tails_fit {w : Nat} {b : Board} (h : ∀ r ∈ b, r.length ≤ w+1) :
+    ∀ r ∈ dropColumn b, r.length ≤ w := by
+  intro t ht
+  obtain ⟨r,hr,rfl⟩ := List.mem_map.mp ht
+  have h' := h r hr
+  simpa only [List.length_tail] using (by omega : r.length-1 ≤ w)
+
+private theorem empty_of_width_zero (b : Board) (h : ∀ r ∈ b, r.length ≤ 0) :
+    area b = 0 ∧ (vertical b).length = 0 := by
+  induction b with
+  | nil => exact ⟨rfl,rfl⟩
+  | cons r rs ih =>
+    have hr : r = [] := List.length_eq_zero_iff.mp (by have := h r (by simp); omega)
+    subst r
+    have ⟨ha,hv⟩ := ih (fun t ht => h t (by simp [ht]))
+    constructor
+    · simp [area,cells,ha]
+    · cases rs <;> simp_all [vertical,between]
+
+private theorem cells_head_tail (r : Row) :
+    (if r.headD 0 = 0 then 0 else 1) + cells r.tail = cells r := by cases r <;> rfl
+
+private theorem area_peel (b : Board) : cells (firstColumn b) + area (dropColumn b) = area b := by
+  induction b with
+  | nil => rfl
+  | cons r rs ih =>
+    have := cells_head_tail r
+    change ((if r.headD 0 = 0 then 0 else 1) + cells (firstColumn rs)) +
+      (cells r.tail + area (dropColumn rs)) = cells r + area rs
+    omega
+
+private theorem between_peel (r s : Row) : (edge (r.headD 0) (s.headD 0)).length +
+    (between r.tail s.tail).length = (between r s).length := by
+  cases r <;> cases s <;> simp [edge,between]
+
+private theorem vertical_peel (b : Board) :
+    (across (firstColumn b)).length + (vertical (dropColumn b)).length = (vertical b).length := by
+  induction b with
+  | nil => rfl
+  | cons r rs ih =>
+    cases rs with
+    | nil => rfl
+    | cons s ss =>
+      change (edge (r.headD 0) (s.headD 0) ++ across (firstColumn (s::ss))).length +
+        (between r.tail s.tail ++ vertical (dropColumn (s::ss))).length = (between r s ++ vertical (s::ss)).length
+      simp only [List.length_append]
+      have := between_peel r s
       omega
+
+private theorem cells_pos_of_color {r : Row} {a : Nat} (h : a ∈ r) (nz : a ≠ 0) : 0 < cells r := by
+  induction r with
+  | nil => contradiction
+  | cons t ts ih =>
+    cases List.mem_cons.mp h with
+    | inl e => subst t; simp [cells,nz]; omega
+    | inr ht => have := ih ht; simp only [cells]; omega
+
+private theorem columnsAux_counts (w : Nat) (b : Board) (fit : ∀ r ∈ b, r.length ≤ w) :
+    area (columnsAux w b) = area b ∧
+    (horizontal (columnsAux w b)).length = (vertical b).length ∧
+    ∀ r ∈ b, cells r ≤ height (columnsAux w b) := by
+  induction w generalizing b with
+  | zero =>
+    have ⟨ha,hv⟩ := empty_of_width_zero b fit
+    refine ⟨ha.symm,hv.symm,?_⟩
+    intro r hr
+    have : r = [] := List.length_eq_zero_iff.mp (by have := fit r hr; omega)
+    subst r; exact Nat.le_refl 0
+  | succ w ih =>
+    obtain ⟨ha,hv,widths⟩ := ih (dropColumn b) (tails_fit fit)
+    constructor
+    · simpa only [columnsAux,area,ha] using area_peel b
+    constructor
+    · simpa only [columnsAux,horizontal,List.length_append,hv] using vertical_peel b
+    · intro r hr
+      have tailBound := widths r.tail (List.mem_map.mpr ⟨r,hr,rfl⟩)
+      have pop := cells_head_tail r
+      simp only [columnsAux,height]
+      by_cases e : r.headD 0 = 0
+      · rw [if_pos e] at pop; omega
+      · have hn : 0 < cells (firstColumn b) :=
+          cells_pos_of_color (List.mem_map.mpr ⟨r,hr,rfl⟩) e
+        rw [if_neg e] at pop
+        rw [if_neg (by omega : ¬ cells (firstColumn b) = 0)]
+        omega
+
+private theorem width_le_of_rows (b : Board) {w : Nat} (h : ∀ r ∈ b, cells r ≤ w) :
+    width b ≤ w := by
+  induction b with
+  | nil => exact Nat.zero_le _
+  | cons r rs ih => exact Nat.max_le.mpr ⟨h _ (by simp),ih (fun t ht => h t (by simp [ht]))⟩
+
+private theorem width_le_column_count (b : Board) : width b ≤ height (columns b) :=
+  width_le_of_rows b (columnsAux_counts _ b (rows_fit b)).2.2
+
+/-- The four summands count extra edges, extra horizontal and vertical runs,
+and excess occupied coordinate lines. At the target area their sum is one. -/
+theorem slack_at_target (k : Nat) (b : Board) (ok : Solves (4*k+3) b)
+    (sz : area b = target k) :
+    ((edges b).length - (required (4*k+3)).length) +
+    (lineRuns b - height b) + (lineRuns (columns b) - height (columns b)) +
+    (height b + height (columns b) - (4*k+4)) = 1 := by
+  obtain ⟨ta,te,_⟩ := columnsAux_counts _ b (rows_fit b)
+  change area (columns b) = area b at ta
+  change (horizontal (columns b)).length = (vertical b).length at te
+  have dim := width_le_column_count b
+  have span := span_bound k b ok.2.2
+  have enough := (edge_count_at_target k b ok sz).1
+  have rh := horizontal_runs b
+  have rv := horizontal_runs (columns b)
+  have bh := horizontal_bound b
+  have bv := horizontal_bound (columns b)
+  have req := required_twice k
+  simp only [edges,List.length_append] at enough ⊢
+  unfold target at sz
+  omega
+
+/-- Ordered as (shorter dimension, longer dimension), these are the only
+possible occupied row/column counts for a 316-cell solution with 35 colors. -/
+theorem dimensions35 (b : Board) (ok : Solves 35 b) (sz : area b = 316) :
+    (min (height b) (height (columns b)),max (height b) (height (columns b))) ∈
+      [(16,20),(17,19),(18,18),(14,23),(15,22),(16,21),(17,20),(18,19)] := by
+  let h := height b
+  let w := height (columns b)
+  have wbound := width_le_column_count b
+  have cap : 316 ≤ h*w := sz ▸ Nat.le_trans (area_bound b) (Nat.mul_le_mul_left h wbound)
+  have low : 36 ≤ h+w := Nat.le_trans (span_bound 8 b ok.2.2) (Nat.add_le_add_left wbound h)
+  have surplus := slack_at_target 8 b ok sz
+  change _ + (h+w-36) = 1 at surplus
+  have high : h+w ≤ 37 := by omega
+  let short := min h w
+  let long := max h w
+  have size : short+long = h+w ∧ short*long = h*w ∧ short ≤ long := by
+    rcases Nat.le_total h w with hw|wh
+    · simp [short,long,Nat.min_eq_left hw,Nat.max_eq_right hw,hw]
+    · simp [short,long,Nat.min_eq_right wh,Nat.max_eq_left wh,wh,Nat.add_comm,Nat.mul_comm]
+  have classify : ∀ x y : Fin 38, x ≤ y → 36 ≤ x.val+y.val → x.val+y.val ≤ 37 →
+      316 ≤ x.val*y.val → (x.val,y.val) ∈
+      [(16,20),(17,19),(18,18),(14,23),(15,22),(16,21),(17,20),(18,19)] := by decide
+  exact classify ⟨short,by omega⟩ ⟨long,by omega⟩ size.2.2
+    (by change 36 ≤ short+long; rwa [size.1]) (by change short+long ≤ 37; rwa [size.1])
+    (by change 316 ≤ short*long; rwa [size.2.1])
 
 /-- When the edge count equals the number of required pairs, every physical
 edge occurs exactly once with a distinct unordered label. -/
 theorem edges_perm_required {n : Nat} {b : Board} (ok : Solves n b)
-    (len : (edges b).length = (required n).length) : (edges b).Perm (required n) :=
-  (perm_of_full_coverage (required_nodup n) ok.2.2 len.symm).symm
+    (len : (edges b).length = (required n).length) : (edges b).Perm (required n) := by
+  obtain ⟨extra,perm⟩ := perm_append_excess (required_nodup n) ok.2.2
+  have size := perm.length_eq
+  simp only [List.length_append] at size
+  have empty : extra = [] := List.length_eq_zero_iff.mp (by omega)
+  simpa [empty] using perm.symm
 
 /-- The uniform lower bound leaves exactly the construction problem. -/
 theorem conjecture_iff_witnesses : Conjecture ↔
@@ -494,6 +680,73 @@ theorem multiplicities_at_target (k : Nat) (b : Board) (ok : Solves (4*k+3) b)
     simp only [target, Nat.add_mul, Nat.mul_add, Nat.mul_one, Nat.mul_assoc]
     omega
 
+/-- Each shared side contributes one endpoint for each of its two cells.
+A monochromatic shared side contributes twice to its own color. -/
+def edgeEnds (c : Nat) (es : List Pair) : Nat :=
+  (es.map Prod.fst).count c + (es.map Prod.snd).count c
+
+/-- Number of exposed unit sides of the cells of color c, for positive c. -/
+def boundarySides (b : Board) (c : Nat) : Nat :=
+  4 * colorCount c b - edgeEnds c (edges b)
+
+private theorem edgeEnds_append (c : Nat) (es fs : List Pair) :
+    edgeEnds c (es ++ fs) = edgeEnds c es + edgeEnds c fs := by
+  simp only [edgeEnds,List.map_append,List.count_append]
+  omega
+
+private theorem edgeEnds_perm (c : Nat) {es fs : List Pair} (p : es.Perm fs) :
+    edgeEnds c es = edgeEnds c fs := by
+  simp only [edgeEnds,(p.map Prod.fst).count_eq c,(p.map Prod.snd).count_eq c]
+
+private theorem edgeEnds_star (c n m : Nat) (hc : 0 < c) :
+    edgeEnds c ((List.range m).map (fun i => (i+1,n))) =
+      (if c ≤ m then 1 else 0) + (if n = c then m else 0) := by
+  induction m with
+  | zero => simp [edgeEnds,show ¬ c ≤ 0 by omega]
+  | succ m ih =>
+    rw [List.range_succ,List.map_append,edgeEnds_append,ih]
+    simp only [List.map_cons,List.map_nil,edgeEnds,List.count_cons,List.count_nil,
+      beq_iff_eq,Nat.zero_add,Nat.add_zero]
+    split <;> split <;> split <;> split <;> omega
+
+private theorem edgeEnds_required (n c : Nat) (hc : 0 < c) :
+    edgeEnds c (required n) = if c ≤ n then n-1 else 0 := by
+  induction n with
+  | zero => simp [required,edgeEnds,show ¬ c ≤ 0 by omega]
+  | succ n ih =>
+    rw [required,edgeEnds_append,ih,edgeEnds_star _ _ _ hc]
+    split <;> split <;> split <;> omega
+
+/-- At the target area, shared sides give precisely the required pairs and
+at most one additional pair. Its endpoints account for the entire deviation
+from two exposed sides per ordinary color and six for the exceptional color. -/
+theorem boundary_at_target (k : Nat) (b : Board) (ok : Solves (4*k+3) b)
+    (sz : area b = target k) :
+    ∃ e extra, 0 < e ∧ e ≤ 4*k+3 ∧ extra.length ≤ 1 ∧
+      ((required (4*k+3)) ++ extra).Perm (edges b) ∧
+      ∀ c, 0 < c → c ≤ 4*k+3 →
+        colorCount c b = (if c = e then k+2 else k+1) ∧
+        boundarySides b c + edgeEnds c extra = (if c = e then 6 else 2) := by
+  obtain ⟨e,ep,en,counts⟩ := multiplicities_at_target k b ok sz
+  obtain ⟨extra,perm⟩ := perm_append_excess (required_nodup _) ok.2.2
+  have len := perm.length_eq
+  have maxEdges := (edge_count_at_target k b ok sz).2
+  simp only [List.length_append] at len
+  have small : extra.length ≤ 1 := by omega
+  refine ⟨e,extra,ep,en,small,perm,?_⟩
+  intro c cp cn
+  refine ⟨counts c cp cn,?_⟩
+  have bound : edgeEnds c extra ≤ 2 := by
+    unfold edgeEnds
+    have a := List.count_le_length (a := c) (l := extra.map Prod.fst)
+    have d := List.count_le_length (a := c) (l := extra.map Prod.snd)
+    simp only [List.length_map] at a d
+    omega
+  have degree := edgeEnds_perm c perm
+  rw [edgeEnds_append,edgeEnds_required _ _ cp,if_pos cn] at degree
+  rw [boundarySides,counts c cp cn,← degree]
+  split <;> omega
+
 /-- The left half is the reflected, relabeled copy of the right half.
 Here rows run parallel to the seam: the first row of the half touches it. -/
 def doubled (f : Nat → Nat) (b : Board) : Board :=
@@ -688,6 +941,52 @@ private theorem core_vertical (r s t : Row) (m : Nat) :
     simp only [List.cons_append, vertical, List.length_append] at h ⊢
     simp only [Nat.add_mul, Nat.one_mul]; omega
 
+private def cutEnds (w i l u r v : Nat) : Board :=
+  trimmed l (w-1-l-u) u :: (List.replicate (i+1) (List.replicate w 1) ++ [trimmed r (w-1-r-v) v])
+
+/-- With nonempty end rows and a full middle, each occupied row and each
+occupied column consists of one run. -/
+private theorem cutEnds_counts (w i l u r v : Nat) (topFits : l+u < w) (botFits : r+v < w) :
+    let b := cutEnds w i l u r v
+    area b + (l+u+r+v) = (i+3)*w ∧ (edges b).length + (i+3+w) = 2*area b := by
+  let top := trimmed l (w-1-l-u) u
+  let bot := trimmed r (w-1-r-v) v
+  let full := List.replicate w 1
+  have lt : top.length = w := by simp [top,trimmed]; omega
+  have lb : bot.length = w := by simp [bot,trimmed]; omega
+  have hf : cells full = w := by simp [full,cells_replicate]
+  have ht : cells top = w-1-l-u+1 := cells_trimmed _ _ _
+  have hb : cells bot = w-1-r-v+1 := cells_trimmed _ _ _
+  have atp : (across top).length = w-1-l-u := across_trimmed _ _ _
+  have abt : (across bot).length = w-1-r-v := across_trimmed _ _ _
+  have af : (across full).length = w-1 := by
+    have eq : full = trimmed 0 (w-1) 0 := by simp [full,trimmed,show w-1+1 = w by omega]
+    rw [eq,across_trimmed]
+  have bt : (between top full).length = cells top := between_full _ _ (Nat.le_of_eq lt)
+  have bb : (between bot full).length = cells bot := between_full _ _ (Nat.le_of_eq lb)
+  have bf : (between full full).length = cells full := between_full _ _ (by simp [full])
+  let b := cutEnds w i l u r v
+  have vm := core_vertical top full bot i
+  change (vertical b).length = _ at vm
+  rw [between_comm full bot,bt,bb,bf,hf,ht,hb] at vm
+  have hm : (horizontal b).length = (w-1-l-u) + (i+1)*(w-1) + (w-1-r-v) := by
+    change (across top ++ horizontal (List.replicate (i+1) full ++ [bot])).length = _
+    rw [horizontal_append]
+    simp only [List.length_append,middle_horizontal,horizontal,List.append_nil,af,atp,abt]
+    omega
+  have am : area b = (w-1-l-u+1)+(i+1)*w+(w-1-r-v+1) := by
+    change cells top + area (List.replicate (i+1) full ++ [bot]) = _
+    simp [area_append,middle_area,area,hf,ht,hb,Nat.add_assoc]
+  have coeff : i*(w-1) + i = i*w := by
+    have hz : w-1+1 = w := by omega
+    calc
+      i*(w-1) + i = i*((w-1)+1) := by simp [Nat.mul_add]
+      _ = i*w := by rw [hz]
+  change area b + (l+u+r+v) = (i+3)*w ∧ (edges b).length + (i+3+w) = 2*area b
+  simp only [Nat.add_mul,Nat.one_mul,Nat.succ_mul] at am vm hm ⊢
+  simp only [edges,List.length_append]
+  omega
+
 /-- Delete corner segments from the first and last rows of a square.
 The two corner cuts of each outer row have total lengths l+u and r+v. -/
 def cornerBoard (k l u r v : Nat) : Board :=
@@ -695,66 +994,59 @@ def cornerBoard (k l u r v : Nat) : Board :=
   trimmed l (w-1-l-u) u ::
     (List.replicate (2*k) (List.replicate w 1) ++ [trimmed r (w-1-r-v) v])
 
-/-- The geometry supplies the target area and exactly one spare adjacency for
-every k and every distribution of the k removed squares over these corners. -/
+/-- This square family has the target area and one spare edge. -/
 theorem cornerBoard_counts (k l u r v : Nat) (cuts : l+u+r+v = k) :
     area (cornerBoard k l u r v) = target k ∧
     (edges (cornerBoard k l u r v)).length = (required (4*k+3)).length + 1 := by
   cases k with
   | zero =>
-    have hl : l = 0 := by omega
-    have hu : u = 0 := by omega
-    have hr : r = 0 := by omega
-    have hv : v = 0 := by omega
+    have : l = 0 := by omega
+    have : u = 0 := by omega
+    have : r = 0 := by omega
+    have : v = 0 := by omega
     subst l; subst u; subst r; subst v; decide
   | succ k =>
-    let w := 2*(k+1)+2
-    let top := trimmed l (w-1-l-u) u
-    let bot := trimmed r (w-1-r-v) v
-    let full := List.replicate w 1
-    have lt : top.length = w := by simp [top,trimmed,w]; omega
-    have lb : bot.length = w := by simp [bot,trimmed,w]; omega
-    have hf : cells full = w := by simp [full,cells_replicate]
-    have ht := cells_trimmed l (w-1-l-u) u
-    have hb := cells_trimmed r (w-1-r-v) v
-    have atp := across_trimmed l (w-1-l-u) u
-    have abt := across_trimmed r (w-1-r-v) v
-    have af : (across full).length = w-1 := by
-      have eq : full = trimmed 0 (w-1) 0 := by simp [full,trimmed,w]
-      rw [eq, across_trimmed]
-    have bt := between_full top w (Nat.le_of_eq lt)
-    have bb := between_full bot w (Nat.le_of_eq lb)
-    have bf := between_full full w (by simp [full])
-    change cells top = _ at ht
-    change cells bot = _ at hb
-    change (across top).length = _ at atp
-    change (across bot).length = _ at abt
-    change (between top full).length = _ at bt
-    change (between bot full).length = _ at bb
-    change (between full full).length = _ at bf
-    have vm := core_vertical top full bot (2*k+1)
-    rw [show 2*k+1+1 = 2*(k+1) by omega, between_comm full bot, bt,bb,bf,hf,ht,hb] at vm
-    have hm : (horizontal (cornerBoard (k+1) l u r v)).length =
-        (w-1-l-u) + (2*(k+1))* (w-1) + (w-1-r-v) := by
-      change (across top ++ horizontal (List.replicate (2*(k+1)) full ++ [bot])).length = _
-      rw [horizontal_append]
-      simp only [List.length_append, middle_horizontal, horizontal, List.append_nil,af,atp,abt]
-      omega
-    have am : area (cornerBoard (k+1) l u r v) =
-        (w-1-l-u+1) + (2*(k+1))*w + (w-1-r-v+1) := by
-      change cells top + area (List.replicate (2*(k+1)) full ++ [bot]) = _
-      simp [area_append,middle_area,area,hf,ht,hb,Nat.add_assoc]
-    have he := required_twice (k+1)
-    change (vertical (cornerBoard (k+1) l u r v)).length = _ at vm
-    have w1 : w-1 = 2*k+3 := by dsimp [w]; omega
-    rw [w1] at hm
-    simp only [w, Nat.add_mul, Nat.mul_add, Nat.one_mul, Nat.mul_one, Nat.mul_assoc,
-      Nat.mul_left_comm k 2 k] at am hm vm
-    have he' : 2*(required (4*(k+1)+3)).length = 16*(k*k)+52*k+42 := by
-      rw [he]; simp only [Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one]; omega
-    constructor
-    · simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one]; omega
-    · simp only [edges,List.length_append]; omega
+    have geo := cutEnds_counts (2*(k+1)+2) (2*k+1) l u r v (by omega) (by omega)
+    change area (cornerBoard (k+1) l u r v) + _ = _ ∧
+      (edges (cornerBoard (k+1) l u r v)).length + _ = 2*area (cornerBoard (k+1) l u r v) at geo
+    have req := required_twice (k+1)
+    simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+      Nat.mul_left_comm k 2 k] at geo req ⊢
+    omega
+
+/-- For k > 0 take a (2k+4)-by-(2k+1) rectangle, cutting a total of 3k
+cells from the ends of the top and bottom rows. -/
+def endCutBoard : Nat → Nat → Nat → Nat → Nat → Board
+  | 0, _, _, _, _ => [List.replicate 4 1]
+  | j+1, l, u, r, v =>
+    let w := 2*j+6
+    trimmed l (w-1-l-u) u :: (List.replicate (2*j+1) (List.replicate w 1) ++ [trimmed r (w-1-r-v) v])
+
+/-- This family has exactly as many physical edges as required pairs, for
+every k. The two strict cut bounds keep both end rows nonempty. -/
+theorem endCutBoard_counts (k l u r v : Nat) (cuts : l+u+r+v = 3*k)
+    (topFits : l+u < 2*k+4) (botFits : r+v < 2*k+4) :
+    area (endCutBoard k l u r v) = target k ∧
+      (edges (endCutBoard k l u r v)).length = (required (4*k+3)).length := by
+  cases k with
+  | zero => exact ⟨rfl,rfl⟩
+  | succ k =>
+    have geo := cutEnds_counts (2*k+6) (2*k) l u r v (by omega) (by omega)
+    change area (endCutBoard (k+1) l u r v) + _ = _ ∧
+      (edges (endCutBoard (k+1) l u r v)).length + _ = 2*area (endCutBoard (k+1) l u r v) at geo
+    have req := required_twice (k+1)
+    simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+      Nat.mul_left_comm k 2 k] at geo req ⊢
+    omega
+
+/-- The corner cuts are mirror-symmetric for even k. For odd k the two
+top cuts differ by one cell; the two bottom cuts are still equal. -/
+theorem balanced_end_cuts (k : Nat) :
+    let c := (k+1)/2
+    let b := endCutBoard k k (k-k%2) c c
+    area b = target k ∧ (edges b).length = (required (4*k+3)).length := by
+  dsimp only
+  apply endCutBoard_counts <;> omega
 
 /-- Filling some zeroes keeps the dimensions, coordinates and existing colors. -/
 def fillsRow : Row → Row → Prop
@@ -2101,9 +2393,40 @@ theorem a31 : IsMinimum 31 249 := ⟨⟨board31,witness31⟩,lower_bound 7⟩
 
 theorem a31_value : a 31 = 249 := (minimum_iff_value (by decide)).mp a31
 
-theorem verified_range (k : Nat) (hk : k ≤ 7) : IsMinimum (4*k+3) (target k) := by
-  have h : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+/-- The seam of this 158-cell half contains one representative of each of
+the 17 ordinary groups. The exceptional color 35 occurs five times. -/
+def half35 : Board := [
+  [15, 13, 5, 17, 25, 9, 21, 28, 34, 12, 4, 8, 32, 20, 29, 1, 23],
+  [0, 21, 11, 27, 19, 8, 6, 29, 26, 35, 23, 13, 17, 33, 4, 32, 7],
+  [0, 34, 30, 18, 12, 26, 32, 34, 13, 7, 21, 25, 3, 32, 22, 11, 6],
+  [0, 20, 21, 10, 25, 1, 21, 8, 2, 12, 33, 16, 6, 24, 25, 23, 17],
+  [0, 13, 24, 20, 4, 13, 18, 23, 34, 14, 5, 24, 19, 10, 15, 33, 8],
+  [0, 9, 11, 18, 1, 16, 8, 29, 10, 32, 19, 4, 15, 1, 31, 10, 30],
+  [0, 24, 31, 16, 30, 22, 15, 35, 2, 18, 29, 14, 11, 19, 26, 17, 4],
+  [0, 1, 27, 23, 28, 1, 12, 9, 6, 22, 13, 27, 4, 28, 5, 16, 10],
+  [0, 0, 32, 30, 15, 3, 8, 28, 33, 35, 32, 5, 9, 7, 2, 19, 13],
+  [0, 0, 0, 12, 27, 35, 20, 22, 3, 5, 29, 25, 27, 26, 33, 18, 35]]
+
+def optimal35 : Board := doubled (swapMate 35) half35
+
+theorem witness35_optimal : Solves 35 optimal35 ∧ area optimal35 = 316 := by
+  refine ⟨?_,by decide⟩
+  apply (solves_by_reflection 35 (swapMate 35) (swapMate_zero 35) half35 optimal35
+    (by decide) (by decide) (connected_of_check (ox := 8) (oy := 10) (by decide))).mpr
+  have full : missingAfterReflection 35 (swapMate 35) half35 = [] := by decide
+  rw [full]; exact List.nil_subset _
+
+theorem a35 : IsMinimum 35 316 := ⟨⟨optimal35,witness35_optimal⟩,lower_bound 8⟩
+
+theorem a35_value : a 35 = 316 := (minimum_iff_value (by decide)).mp a35
+
+theorem optimal35_edges : (edges optimal35).length = 595 ∧ (edges optimal35).Nodup := by
+  have perm := edges_perm_required witness35_optimal.1 (by decide)
+  exact ⟨by decide,perm.symm.nodup (required_nodup 35)⟩
+
+theorem verified_range (k : Nat) (hk : k ≤ 8) : IsMinimum (4*k+3) (target k) := by
+  have h : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 := by omega
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact a3
   · exact a7
   · exact a11
@@ -2112,6 +2435,7 @@ theorem verified_range (k : Nat) (hk : k ≤ 7) : IsMinimum (4*k+3) (target k) :
   · exact a23
   · exact a27
   · exact a31
+  · exact a35
 
 def half31_250 : Board := [
   [31, 26, 23, 6, 7, 22, 13, 4, 10, 18, 11, 30, 27, 16, 20, 2],
@@ -2176,7 +2500,37 @@ theorem a35_bounds : 316 ≤ a 35 ∧ a 35 ≤ 318 := by
   obtain ⟨b,hb,sz⟩ := (minimum_a (n := 35) (by decide)).1
   exact ⟨sz ▸ lower_bound 8 b hb, witness35.2 ▸ (minimum_a (by decide)).2 board35 witness35.1⟩
 
-theorem verified_values (k : Nat) (hk : k ≤ 7) : a (4*k+3) = target k :=
+/-- A 393-cell certificate for 39 colors. Zeroes denote unoccupied sites. -/
+def board39 : Board := [
+  [0, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 21],
+  [0, 0, 30, 35, 34, 28, 35, 37, 10, 31, 17, 16, 15, 18, 32, 9, 38, 36, 27, 33, 36, 29],
+  [1, 2, 4, 16, 14, 39, 25, 2, 11, 39, 4, 7, 8, 3, 39, 12, 1, 26, 39, 13, 15, 3, 1],
+  [0, 5, 38, 21, 5, 35, 21, 19, 14, 38, 20, 24, 23, 19, 37, 13, 20, 22, 36, 6, 22, 37, 6],
+  [0, 7, 2, 36, 12, 29, 27, 24, 35, 31, 5, 18, 17, 6, 32, 36, 23, 28, 30, 11, 35, 1, 8],
+  [0, 3, 30, 8, 16, 20, 35, 17, 13, 1, 4, 12, 11, 3, 2, 14, 18, 36, 19, 15, 7, 29, 4],
+  [0, 28, 18, 37, 29, 11, 33, 1, 16, 30, 33, 38, 37, 34, 29, 15, 2, 34, 12, 30, 38, 17, 27],
+  [0, 6, 33, 15, 39, 9, 24, 34, 31, 13, 8, 35, 36, 7, 14, 32, 33, 23, 10, 39, 16, 34, 5],
+  [0, 39, 7, 10, 17, 28, 38, 27, 11, 24, 32, 26, 25, 31, 23, 12, 28, 37, 27, 18, 9, 8, 39],
+  [0, 22, 18, 29, 5, 16, 26, 31, 8, 10, 21, 14, 13, 22, 9, 7, 32, 25, 15, 6, 30, 17, 21],
+  [0, 11, 1, 9, 36, 11, 7, 30, 27, 16, 24, 30, 29, 23, 15, 28, 29, 8, 12, 35, 10, 2, 12],
+  [0, 23, 39, 33, 20, 32, 17, 25, 7, 19, 29, 21, 22, 30, 20, 8, 26, 18, 31, 19, 34, 39, 24],
+  [0, 7, 20, 25, 18, 35, 15, 5, 13, 18, 38, 6, 5, 37, 17, 14, 6, 16, 36, 17, 26, 19, 8],
+  [0, 37, 26, 4, 21, 23, 26, 30, 32, 4, 15, 34, 33, 16, 3, 31, 29, 25, 24, 22, 3, 25, 38],
+  [0, 12, 33, 22, 8, 5, 9, 34, 38, 19, 1, 32, 31, 2, 20, 37, 33, 10, 6, 7, 21, 34, 11],
+  [0, 22, 14, 27, 2, 26, 13, 4, 23, 32, 5, 3, 4, 6, 31, 24, 3, 14, 25, 1, 28, 13, 21],
+  [0, 19, 9, 6, 23, 27, 3, 36, 1, 27, 19, 10, 9, 20, 28, 2, 35, 4, 28, 24, 5, 10, 20],
+  [0, 33, 17, 12, 3, 13, 38, 10, 22, 25, 11, 28, 27, 12, 26, 21, 9, 37, 14, 4, 11, 18, 34],
+  [0, 0, 0, 25, 9, 2, 22, 32, 16, 23, 13, 19, 20, 14, 24, 15, 31, 21, 1, 10, 26]]
+
+theorem witness39 : Solves 39 board39 ∧ area board39 = 393 := by
+  exact ⟨⟨by decide, connected_of_check (ox := 2) (oy := 1) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩
+
+theorem a39_bounds : 391 ≤ a 39 ∧ a 39 ≤ 393 := by
+  obtain ⟨b,hb,sz⟩ := (minimum_a (n := 39) (by decide)).1
+  exact ⟨sz ▸ lower_bound 9 b hb, witness39.2 ▸ (minimum_a (by decide)).2 board39 witness39.1⟩
+
+theorem verified_values (k : Nat) (hk : k ≤ 8) : a (4*k+3) = target k :=
   (minimum_iff_value (by omega)).mp (verified_range k hk)
 
 theorem a23_value : a 23 = 139 := (minimum_iff_value (by decide)).mp a23
@@ -2188,7 +2542,9 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 
 #print axioms lower_bound
 #print axioms multiplicities_at_target
+#print axioms boundary_at_target
 #print axioms cornerBoard_counts
+#print axioms balanced_end_cuts
 #print axioms UnsignedDesign.exists_halfDesign_of_no_obstruction
 #print axioms UnsignedDesign.halfDesign
 #print axioms UnsignedDesign.findSigns_iff
@@ -2197,7 +2553,11 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms solves_by_reflection
 #print axioms verified_range
 #print axioms finish_one_pair
+#print axioms slack_at_target
+#print axioms dimensions35
+#print axioms a35_value
 #print axioms a35_bounds
+#print axioms a39_bounds
 #print axioms generated31_design
 #print axioms a31_value
 #print axioms a31_values
