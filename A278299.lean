@@ -1,0 +1,2204 @@
+import Std
+
+/-! OEIS A278299.  Rows are written from top to bottom.  A zero denotes an
+empty square; positive entries are colors.  Different row lengths and empty
+rows are allowed, so every finite polyomino can be encoded after translation. -/
+namespace A278299
+
+abbrev Row := List Nat
+abbrev Board := List Row
+abbrev Pair := Nat × Nat
+abbrev Point := Nat × Nat
+
+def cells : Row → Nat
+  | [] => 0
+  | x :: xs => (if x = 0 then 0 else 1) + cells xs
+
+def area : Board → Nat
+  | [] => 0
+  | r :: rs => cells r + area rs
+
+/-- One physical edge contributes one unordered pair, including loops. -/
+def edge (a b : Nat) : List Pair :=
+  if a = 0 ∨ b = 0 then [] else [(min a b, max a b)]
+
+def across : Row → List Pair
+  | a :: b :: xs => edge a b ++ across (b :: xs)
+  | _ => []
+
+def between : Row → Row → List Pair
+  | a :: xs, b :: ys => edge a b ++ between xs ys
+  | _, _ => []
+
+def horizontal : Board → List Pair
+  | [] => []
+  | r :: rs => across r ++ horizontal rs
+
+def vertical : Board → List Pair
+  | r :: s :: rs => between r s ++ vertical (s :: rs)
+  | _ => []
+
+def edges (b : Board) := horizontal b ++ vertical b
+
+def required : Nat → List Pair
+  | 0 => []
+  | n+1 => required n ++ (List.range n).map (fun i => (i+1, n+1))
+
+theorem mem_required (n a b : Nat) :
+    (a,b) ∈ required n ↔ 0 < a ∧ a < b ∧ b ≤ n := by
+  induction n with
+  | zero => simp [required]; omega
+  | succ n ih =>
+    simp only [required, List.mem_append, ih, List.mem_map, List.mem_range, Prod.mk.injEq]
+    constructor
+    · rintro (h | ⟨i, hi, e, f⟩) <;> omega
+    · intro h
+      by_cases hb : b ≤ n
+      · left; omega
+      · right; exact ⟨a-1, by omega, by omega, by omega⟩
+
+def sites (b : Board) : List Point :=
+  b.zipIdx.flatMap fun (r,y) =>
+    r.zipIdx.filterMap fun (c,x) => if c = 0 then none else some (x,y)
+
+def adjacent (p q : Point) : Bool :=
+  (p.1 == q.1 && (p.2+1 == q.2 || q.2+1 == p.2)) ||
+  (p.2 == q.2 && (p.1+1 == q.1 || q.1+1 == p.1))
+
+def attaches (seen : List Point) : List Point → Bool
+  | [] => true
+  | p :: ps => seen.any (adjacent p) && attaches (p :: seen) ps
+
+/-- A spanning traversal starts at one occupied cell. Each later cell shares
+a side with an earlier one. Permutation ensures all and only the sites occur. -/
+def Connected (b : Board) : Prop :=
+  ∃ root rest, (root :: rest).Perm (sites b) ∧ attaches [root] rest = true
+
+def Solves (n : Nat) (b : Board) : Prop :=
+  (∀ r ∈ b, ∀ c ∈ r, c ≤ n) ∧ Connected b ∧
+    (∀ p ∈ required n, p ∈ edges b)
+
+def IsMinimum (n m : Nat) : Prop :=
+  (∃ b, Solves n b ∧ area b = m) ∧ ∀ b, Solves n b → m ≤ area b
+
+def target (k : Nat) := 4*(k*k) + 7*k + 4
+
+/-- The statement under investigation. -/
+def Conjecture : Prop := ∀ k, IsMinimum (4*k+3) (target k)
+
+private theorem subset_length {xs ys : List Pair} (uniq : xs.Nodup)
+    (inc : ∀ p ∈ xs, p ∈ ys) : xs.length ≤ ys.length := by
+  induction xs generalizing ys with
+  | nil => simp
+  | cons p ps ih =>
+    obtain ⟨absent, uniq⟩ := List.nodup_cons.mp uniq
+    have hp := inc p (by simp)
+    have small := ih (ys := ys.erase p) uniq (by
+      intro q hq
+      have hne : q ≠ p := by rintro rfl; exact absent hq
+      exact (List.mem_erase_of_ne hne).mpr (inc q (by simp [hq])))
+    have len := List.length_erase_of_mem hp
+    have pos : 0 < ys.length := List.length_pos_of_mem hp
+    simp only [List.length_cons]; omega
+
+private theorem required_nodup (n : Nat) : (required n).Nodup := by
+  induction n with
+  | zero => simp [required]
+  | succ n ih =>
+    change List.Pairwise _ (_ ++ _)
+    apply List.pairwise_append.mpr
+    refine ⟨ih, ?_, ?_⟩
+    · apply List.pairwise_map.mpr
+      exact (List.nodup_range (n := n)).imp (by intro a b h eq; apply h; simpa using congrArg Prod.fst eq)
+    · intro p hp q hq eq
+      rcases p with ⟨a,b⟩
+      obtain ⟨_,_,hb⟩ := (mem_required n a b).mp hp
+      obtain ⟨i,_,rfl⟩ := List.mem_map.mp hq
+      have := congrArg Prod.snd eq
+      simp at this; omega
+
+private theorem required_length (n : Nat) :
+    2*(required n).length + n = n*n := by
+  induction n with
+  | zero => simp [required]
+  | succ n ih =>
+    simp only [required, List.length_append, List.length_map, List.length_range,
+      Nat.add_mul, Nat.mul_add, Nat.one_mul, Nat.mul_one]
+    omega
+
+private theorem across_bound (r : Row) :
+    (across r).length + (if cells r = 0 then 0 else 1) ≤ cells r := by
+  induction r with
+  | nil => decide
+  | cons a xs ih =>
+    cases xs with
+    | nil => simp [across, cells]
+    | cons b ys =>
+      by_cases ha : a = 0 <;> by_cases hb : b = 0 <;> by_cases hz : cells ys = 0 <;>
+        simp [across, edge, cells, ha, hb, hz] at * <;> first | assumption | omega
+
+private theorem between_bound (r s : Row) :
+    (between r s).length ≤ cells r ∧ (between r s).length ≤ cells s := by
+  induction r generalizing s with
+  | nil => simp [between, cells]
+  | cons a xs ih =>
+    cases s with
+    | nil => simp [between, cells]
+    | cons b ys =>
+      have h := ih ys
+      by_cases ha : a = 0 <;> by_cases hb : b = 0 <;>
+        simp [between, edge, cells, ha, hb] <;> omega
+
+private def height : Board → Nat
+  | [] => 0
+  | r :: rs => (if cells r = 0 then 0 else 1) + height rs
+
+private def width : Board → Nat
+  | [] => 0
+  | r :: rs => max (cells r) (width rs)
+
+private theorem horizontal_bound (b : Board) :
+    (horizontal b).length + height b ≤ area b := by
+  induction b with
+  | nil => decide
+  | cons r rs ih =>
+    have := across_bound r
+    simp only [horizontal, List.length_append, height, area]; omega
+
+private theorem vertical_bound (b : Board) :
+    (vertical b).length + width b ≤ area b := by
+  induction b with
+  | nil => decide
+  | cons r rs ih =>
+    cases rs with
+    | nil => simp [vertical, width, area]
+    | cons s ss =>
+      obtain ⟨h1,h2⟩ := between_bound r s
+      have h3 : cells s ≤ width (s :: ss) := Nat.le_max_left _ _
+      simp only [vertical, List.length_append, width, area] at *; omega
+
+private theorem area_bound (b : Board) : area b ≤ height b * width b := by
+  induction b with
+  | nil => decide
+  | cons r rs ih =>
+    have hw : width rs ≤ width (r :: rs) := Nat.le_max_right _ _
+    have h1 := Nat.mul_le_mul_left (height rs) hw
+    have h2 : cells r ≤ width (r :: rs) := Nat.le_max_left _ _
+    simp only [area, height]
+    split <;> simp only [Nat.zero_add, Nat.add_mul, Nat.one_mul] <;> omega
+
+private theorem four_product (x y : Nat) : 4*(x*y) ≤ (x+y)*(x+y) := by
+  rcases Nat.le_total x y with h | h
+  · obtain ⟨d,rfl⟩ := Nat.exists_eq_add_of_le h
+    simp only [Nat.add_mul, Nat.mul_add, Nat.mul_comm d x]; omega
+  · obtain ⟨d,rfl⟩ := Nat.exists_eq_add_of_le h
+    simp only [Nat.add_mul, Nat.mul_add, Nat.mul_comm d y]; omega
+
+private theorem required_twice (k : Nat) :
+    2*(required (4*k+3)).length = 16*(k*k)+20*k+6 := by
+  have h := required_length (4*k+3)
+  have expand : (4*k+3)*(4*k+3) = 16*(k*k)+24*k+9 := by
+    simp only [Nat.add_mul, Nat.mul_add, Nat.mul_assoc, Nat.mul_left_comm k 4 k]
+    omega
+  rw [expand] at h; omega
+
+private theorem edge_capacity (b : Board) :
+    (edges b).length + (height b + width b) ≤ 2 * area b := by
+  have h := horizontal_bound b
+  have v := vertical_bound b
+  simp only [edges, List.length_append]; omega
+
+/-- The number of nonempty rows plus the largest row population is at least
+4k+4. This applies even when the board has holes or disconnected pieces. -/
+private theorem span_bound (k : Nat) (b : Board)
+    (covers : ∀ p ∈ required (4*k+3), p ∈ edges b) :
+    4*k+4 ≤ height b + width b := by
+  have hc := subset_length (required_nodup _) covers
+  have he := required_twice k
+  have cap := edge_capacity b
+  have ha := area_bound b
+  have hp := four_product (height b) (width b)
+  apply Classical.byContradiction
+  intro hn
+  cases hd : height b + width b with
+  | zero => simp [hd] at hp; omega
+  | succ t =>
+    have ht : t ≤ 4*k+2 := by omega
+    have ht2 := Nat.mul_le_mul ht ht
+    rw [hd] at hp
+    simp only [Nat.succ_eq_add_one, Nat.add_mul, Nat.mul_add, Nat.mul_one, Nat.one_mul] at hp
+    have expand : (4*k+2)*(4*k+2) = 16*(k*k)+16*k+4 := by
+      simp only [Nat.add_mul, Nat.mul_add, Nat.mul_assoc, Nat.mul_left_comm k 4 k]
+      omega
+    rw [expand] at ht2; omega
+
+/-- The edge lower bound for every board in the residue class of interest. -/
+theorem lower_bound (k : Nat) (b : Board) (ok : Solves (4*k+3) b) :
+    target k ≤ area b := by
+  have h₁ := span_bound k b ok.2.2
+  have h₂ := edge_capacity b
+  have h₃ := subset_length (required_nodup _) ok.2.2
+  have h₄ := required_twice k
+  unfold target; omega
+
+/-- At the conjectured area there is at most one physical edge beyond those
+needed for the distinct color pairs, counting same-color edges as well. -/
+theorem edge_count_at_target (k : Nat) (b : Board) (ok : Solves (4*k+3) b)
+    (size : area b = target k) :
+    (required (4*k+3)).length ≤ (edges b).length ∧
+    (edges b).length ≤ (required (4*k+3)).length + 1 := by
+  have h₁ := span_bound k b ok.2.2
+  have h₂ := edge_capacity b
+  have h₃ := required_twice k
+  unfold target at size
+  exact ⟨subset_length (required_nodup _) ok.2.2, by omega⟩
+
+private theorem perm_of_full_coverage {xs ys : List Pair} (nd : xs.Nodup)
+    (inc : ∀ p ∈ xs, p ∈ ys) (len : xs.length = ys.length) : xs.Perm ys := by
+  letI : BEq Pair := instBEqOfDecidableEq
+  induction xs generalizing ys with
+  | nil => cases ys <;> simp_all
+  | cons p ps ih =>
+    obtain ⟨absent,nd⟩ := List.nodup_cons.mp nd
+    have mem := inc p (by simp)
+    apply List.cons_perm_iff_perm_erase.mpr
+    refine ⟨mem,ih nd ?_ ?_⟩
+    · intro q h
+      have ne : q ≠ p := by rintro rfl; exact absent h
+      exact (List.mem_erase_of_ne ne).mpr (inc q (by simp [h]))
+    · rw [List.length_erase_of_mem mem]
+      simp at len
+      omega
+
+/-- When the edge count equals the number of required pairs, every physical
+edge occurs exactly once with a distinct unordered label. -/
+theorem edges_perm_required {n : Nat} {b : Board} (ok : Solves n b)
+    (len : (edges b).length = (required n).length) : (edges b).Perm (required n) :=
+  (perm_of_full_coverage (required_nodup n) ok.2.2 len.symm).symm
+
+/-- The uniform lower bound leaves exactly the construction problem. -/
+theorem conjecture_iff_witnesses : Conjecture ↔
+    ∀ k, ∃ b, Solves (4*k+3) b ∧ area b = target k := by
+  constructor
+  · intro h k; exact (h k).1
+  · intro h k; exact ⟨h k, lower_bound k⟩
+
+private def hits (c : Nat) (p : Pair) : Bool := p.1 == c || p.2 == c
+
+private def incident (c : Nat) (es : List Pair) := (es.filter (hits c)).length
+
+private def mark (c a : Nat) := if a = c then 1 else 0
+
+private def rowCount (c : Nat) : Row → Nat
+  | [] => 0
+  | a :: r => mark c a + rowCount c r
+
+def colorCount (c : Nat) : Board → Nat
+  | [] => 0
+  | r :: rs => rowCount c r + colorCount c rs
+
+private theorem incident_append (c : Nat) (es fs : List Pair) :
+    incident c (es ++ fs) = incident c es + incident c fs := by
+  simp [incident]
+
+private theorem one_edge_bound (c a b : Nat) :
+    incident c (edge a b) ≤ mark c a + mark c b := by
+  by_cases h : a ≤ b
+  · simp only [edge, incident, hits, Nat.min_eq_left h, Nat.max_eq_right h, mark]
+    split <;> by_cases ha : a = c <;> by_cases hb : b = c <;> simp_all [hits]
+  · have h' : b ≤ a := by omega
+    simp only [edge, incident, hits, Nat.min_eq_right h', Nat.max_eq_left h', mark]
+    split <;> by_cases ha : a = c <;> by_cases hb : b = c <;> simp_all [hits]
+
+private def firstMark (c : Nat) : Row → Nat
+  | [] => 0
+  | x :: _ => mark c x
+
+private theorem across_incident (c : Nat) (r : Row) :
+    incident c (across r) + firstMark c r ≤ 2*rowCount c r := by
+  induction r with
+  | nil => simp [across, incident, firstMark, rowCount]
+  | cons a r ih =>
+    cases r with
+    | nil => simp [across, incident, firstMark, rowCount]; omega
+    | cons b ys =>
+      have h := one_edge_bound c a b
+      simp only [across, incident_append, firstMark, rowCount] at *; omega
+
+private theorem between_incident (c : Nat) (r s : Row) :
+    incident c (between r s) ≤ rowCount c r + rowCount c s := by
+  induction r generalizing s with
+  | nil => simp [between, incident, rowCount]
+  | cons a xs ih =>
+    cases s with
+    | nil => simp [between, incident, rowCount]
+    | cons b ys =>
+      have := one_edge_bound c a b
+      have := ih ys
+      simp only [between, incident_append, rowCount]; omega
+
+private theorem horizontal_incident (c : Nat) (b : Board) :
+    incident c (horizontal b) ≤ 2*colorCount c b := by
+  induction b with
+  | nil => simp [horizontal, incident, colorCount]
+  | cons r rs ih =>
+    have := across_incident c r
+    simp only [horizontal, incident_append, colorCount]; omega
+
+private def firstCount (c : Nat) : Board → Nat
+  | [] => 0
+  | r :: _ => rowCount c r
+
+private theorem vertical_incident (c : Nat) (b : Board) :
+    incident c (vertical b) + firstCount c b ≤ 2*colorCount c b := by
+  induction b with
+  | nil => simp [vertical, incident, colorCount, firstCount]
+  | cons r rs ih =>
+    cases rs with
+    | nil => simp [vertical, incident, colorCount, firstCount]; omega
+    | cons s ss =>
+      have := between_incident c r s
+      simp only [vertical, incident_append, colorCount, firstCount] at *; omega
+
+private def partner (c i : Nat) : Pair :=
+  if i+1 < c then (i+1,c) else (c,i+2)
+
+private theorem partner_injective (c i j : Nat) (h : partner c i = partner c j) : i = j := by
+  unfold partner at h
+  split at h <;> split at h <;> simp_all <;> omega
+
+/-- Every color in a complete coloring must occur often enough to see the
+other colors on its four sides. -/
+theorem color_capacity (n c : Nat) (b : Board) (ok : Solves n b)
+    (hc : 0 < c) (hc' : c ≤ n) : n-1 ≤ 4*colorCount c b := by
+  let ps := (List.range (n-1)).map (partner c)
+  have uniq : ps.Nodup := by
+    apply List.pairwise_map.mpr
+    exact (List.nodup_range (n := n-1)).imp (by
+      intro i j hij heq; exact hij (partner_injective c i j heq))
+  have inc : ∀ p ∈ ps, p ∈ (edges b).filter (hits c) := by
+    intro p hp
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hp
+    have hi' := List.mem_range.mp hi
+    apply List.mem_filter.mpr
+    unfold partner; split
+    · exact ⟨ok.2.2 _ ((mem_required _ _ _).mpr (by omega)), by simp [hits]⟩
+    · exact ⟨ok.2.2 _ ((mem_required _ _ _).mpr (by omega)), by simp [hits]⟩
+  have cap := subset_length uniq inc
+  change ps.length ≤ incident c (horizontal b ++ vertical b) at cap
+  simp only [ps, List.length_map, List.length_range, incident_append] at cap
+  have := horizontal_incident c b
+  have := vertical_incident c b
+  omega
+
+theorem colorCount_lower (k c : Nat) (b : Board) (ok : Solves (4*k+3) b)
+    (hc : 0 < c) (hc' : c ≤ 4*k+3) : k+1 ≤ colorCount c b := by
+  have := color_capacity _ c b ok hc hc'; omega
+
+private def sumColors (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n+1 => sumColors f n + f (n+1)
+
+private theorem sumColors_add (f g : Nat → Nat) (n : Nat) :
+    sumColors (fun c => f c + g c) n = sumColors f n + sumColors g n := by
+  induction n <;> simp_all [sumColors] <;> omega
+
+private theorem sumColors_zero (n : Nat) : sumColors (fun _ => 0) n = 0 := by
+  induction n <;> simp_all [sumColors]
+
+private theorem sum_mark (a n : Nat) :
+    sumColors (fun c => mark c a) n = if 0 < a ∧ a ≤ n then 1 else 0 := by
+  induction n with
+  | zero => rw [sumColors]; split <;> omega
+  | succ n ih =>
+    rw [sumColors, ih]
+    simp only [mark]
+    split <;> split <;> split <;> omega
+
+private theorem sum_rowCount (n : Nat) (r : Row) (ok : ∀ a ∈ r, a ≤ n) :
+    sumColors (fun c => rowCount c r) n = cells r := by
+  induction r with
+  | nil => exact sumColors_zero n
+  | cons a r ih =>
+    have ha := ok a (by simp)
+    have hr := ih (fun x hx => ok x (by simp [hx]))
+    simp only [rowCount, cells, sumColors_add, sum_mark, hr]
+    split <;> split <;> omega
+
+private theorem sum_colorCount (n : Nat) (b : Board) (ok : ∀ r ∈ b, ∀ c ∈ r, c ≤ n) :
+    sumColors (fun c => colorCount c b) n = area b := by
+  induction b with
+  | nil => exact sumColors_zero n
+  | cons r rs ih =>
+    have hr := sum_rowCount n r (ok r (by simp))
+    have hrs := ih (fun x hx => ok x (by simp [hx]))
+    simp only [colorCount, area, sumColors_add, hr, hrs]
+
+private theorem sum_floor (f : Nat → Nat) (t n : Nat)
+    (h : ∀ c, 0 < c → c ≤ n → t ≤ f c) : n*t ≤ sumColors f n := by
+  induction n with
+  | zero => simp [sumColors]
+  | succ n ih =>
+    have := ih (fun c hp hn => h c hp (by omega))
+    have := h (n+1) (by omega) (by omega)
+    simp only [sumColors, Nat.add_mul, Nat.one_mul]; omega
+
+private theorem counts_at_floor (f : Nat → Nat) (t n : Nat)
+    (h : ∀ c, 0 < c → c ≤ n → t ≤ f c) (he : sumColors f n = n*t) :
+    ∀ c, 0 < c → c ≤ n → f c = t := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    have lo := fun c (hp : 0 < c) (hn : c ≤ n) => h c hp (by omega)
+    have := sum_floor f t n lo
+    have := h (n+1) (by omega) (by omega)
+    simp only [sumColors, Nat.add_mul, Nat.one_mul] at he
+    intro c hp hn
+    by_cases hc : c ≤ n
+    · exact ih lo (by omega) c hp hc
+    · have : c = n+1 := by omega
+      subst c; omega
+
+private theorem counts_one_above (f : Nat → Nat) (t n : Nat)
+    (h : ∀ c, 0 < c → c ≤ n → t ≤ f c) (he : sumColors f n = n*t+1) :
+    ∃ e, 0 < e ∧ e ≤ n ∧ ∀ c, 0 < c → c ≤ n → f c = if c = e then t+1 else t := by
+  induction n with
+  | zero => simp [sumColors] at he
+  | succ n ih =>
+    have lo := fun c (hp : 0 < c) (hn : c ≤ n) => h c hp (by omega)
+    have := sum_floor f t n lo
+    have := h (n+1) (by omega) (by omega)
+    simp only [sumColors, Nat.add_mul, Nat.one_mul] at he
+    by_cases eq : f (n+1) = t
+    · obtain ⟨e,ep,en,rest⟩ := ih lo (by omega)
+      refine ⟨e,ep,by omega,?_⟩
+      intro c hp hn
+      by_cases hc : c ≤ n
+      · exact rest c hp hc
+      · have hc' : c = n+1 := by omega
+        subst c; simp [show n+1 ≠ e by omega, eq]
+    · refine ⟨n+1, by omega, by omega, ?_⟩
+      intro c hp hn
+      split
+      · rename_i eq'; subst c; omega
+      · exact counts_at_floor f t n lo (by omega) c hp (by omega)
+
+/-- At the target area exactly one color occurs k+2 times, all others k+1. -/
+theorem multiplicities_at_target (k : Nat) (b : Board) (ok : Solves (4*k+3) b)
+    (size : area b = target k) :
+    ∃ e, 0 < e ∧ e ≤ 4*k+3 ∧ ∀ c, 0 < c → c ≤ 4*k+3 →
+      colorCount c b = if c = e then k+2 else k+1 := by
+  apply counts_one_above
+  · exact fun c hp hn => colorCount_lower k c b ok hp hn
+  · rw [sum_colorCount _ _ ok.1, size]
+    simp only [target, Nat.add_mul, Nat.mul_add, Nat.mul_one, Nat.mul_assoc]
+    omega
+
+/-- The left half is the reflected, relabeled copy of the right half.
+Here rows run parallel to the seam: the first row of the half touches it. -/
+def doubled (f : Nat → Nat) (b : Board) : Board :=
+  (b.map (List.map f)).reverse ++ b
+
+def relabelPair (f : Nat → Nat) (p : Pair) : Pair :=
+  (min (f p.1) (f p.2), max (f p.1) (f p.2))
+
+def seamEdges (f : Nat → Nat) (b : Board) : List Pair :=
+  match b with
+  | [] => []
+  | r :: _ => between (r.map f) r
+
+private def chain {α : Type} (link : α → α → List Pair) : List α → List Pair
+  | x :: y :: xs => link x y ++ chain link (y :: xs)
+  | _ => []
+
+private def bridge {α : Type} (link : α → α → List Pair) (xs ys : List α) : List Pair :=
+  match xs.getLast?, ys.head? with
+  | some x, some y => link x y
+  | _, _ => []
+
+private theorem chain_append {α : Type} (link : α → α → List Pair) (xs ys : List α) :
+    chain link (xs ++ ys) = chain link xs ++ bridge link xs ys ++ chain link ys := by
+  induction xs with
+  | nil => simp [chain, bridge]
+  | cons a xs ih =>
+    cases xs with
+    | nil => cases ys <;> simp [chain, bridge]
+    | cons b bs =>
+      simp only [List.cons_append, chain, List.append_assoc] at ih ⊢
+      simp [bridge] at *; rw [ih]
+
+private theorem mem_chain_reverse {α : Type} (link : α → α → List Pair)
+    (symm : ∀ a b, link a b = link b a) (xs : List α) (p : Pair) :
+    p ∈ chain link xs.reverse ↔ p ∈ chain link xs := by
+  induction xs with
+  | nil => simp
+  | cons a xs ih =>
+    rw [List.reverse_cons, chain_append]
+    cases xs with
+    | nil => simp [chain, bridge]
+    | cons b bs =>
+      simp only [List.mem_append, ih, chain, bridge, List.getLast?_reverse,
+        List.head?_cons, List.not_mem_nil, or_false, List.mem_append]
+      rw [symm b a]; simp only [or_assoc, or_left_comm, or_comm]
+
+private theorem vertical_chain (b : Board) : vertical b = chain between b := by
+  induction b with
+  | nil => rfl
+  | cons r rs ih => cases rs <;> simp_all [vertical, chain]
+
+private theorem between_comm (r s : Row) : between r s = between s r := by
+  induction r generalizing s with
+  | nil => cases s <;> rfl
+  | cons a r ih =>
+    cases s with
+    | nil => rfl
+    | cons b s => simp [between, ih s, edge, or_comm, Nat.min_comm a b, Nat.max_comm a b]
+
+private theorem horizontal_flatMap (b : Board) :
+    horizontal b = b.flatMap across := by induction b <;> simp_all [horizontal]
+
+private theorem mem_edges_reverse (p : Pair) (b : Board) :
+    p ∈ edges b.reverse ↔ p ∈ edges b := by
+  simp only [edges, List.mem_append, vertical_chain, mem_chain_reverse _ between_comm,
+    horizontal_flatMap, List.mem_flatMap, List.mem_reverse]
+
+private theorem mem_edges_append (p : Pair) (b d : Board) :
+    p ∈ edges (b ++ d) ↔ p ∈ edges b ∨ p ∈ edges d ∨ p ∈ bridge between b d := by
+  simp only [edges, vertical_chain, chain_append, horizontal_flatMap, List.flatMap_append,
+    List.mem_append]; simp only [or_assoc, or_left_comm, or_comm]
+
+private theorem relabel_edge (f : Nat → Nat) (hz : ∀ a, f a = 0 ↔ a = 0) (a b : Nat) :
+    edge (f a) (f b) = (edge a b).map (relabelPair f) := by
+  by_cases h : a ≤ b
+  · simp [edge, hz, relabelPair, Nat.min_eq_left h, Nat.max_eq_right h]; split <;> simp [*, relabelPair]
+  · have h' : b ≤ a := by omega
+    simp [edge, hz, relabelPair, Nat.min_eq_right h', Nat.max_eq_left h',
+      Nat.min_comm (f a) (f b), Nat.max_comm (f a) (f b)]; split <;> simp [*, relabelPair]
+
+private theorem across_relabel (f : Nat → Nat) (hz : ∀ a, f a = 0 ↔ a = 0) (r : Row) :
+    across (r.map f) = (across r).map (relabelPair f) := by
+  induction r with
+  | nil => rfl
+  | cons a r ih => cases r <;> simp_all [across, relabel_edge f hz]
+
+private theorem between_relabel (f : Nat → Nat) (hz : ∀ a, f a = 0 ↔ a = 0) (r s : Row) :
+    between (r.map f) (s.map f) = (between r s).map (relabelPair f) := by
+  induction r generalizing s with
+  | nil => rfl
+  | cons a r ih => cases s <;> simp_all [between, relabel_edge f hz]
+
+private theorem edges_relabel (f : Nat → Nat) (hz : ∀ a, f a = 0 ↔ a = 0) (b : Board) :
+    edges (b.map (List.map f)) = (edges b).map (relabelPair f) := by
+  have h : horizontal (b.map (List.map f)) = (horizontal b).map (relabelPair f) := by
+    induction b <;> simp_all [horizontal, across_relabel f hz]
+  have v : vertical (b.map (List.map f)) = (vertical b).map (relabelPair f) := by
+    clear h
+    induction b with
+    | nil => rfl
+    | cons r rs ih => cases rs <;> simp_all [vertical, between_relabel f hz]
+  simp [edges, h, v]
+
+/-- Exact coverage obtained by reflection, including contacts at the seam.
+The relabeling only needs to preserve which entries represent empty cells. -/
+theorem mem_edges_doubled (f : Nat → Nat) (hz : ∀ a, f a = 0 ↔ a = 0)
+    (b : Board) (p : Pair) :
+    p ∈ edges (doubled f b) ↔ p ∈ edges b ∨
+      (∃ q ∈ edges b, relabelPair f q = p) ∨ p ∈ seamEdges f b := by
+  unfold doubled
+  rw [mem_edges_append, mem_edges_reverse, edges_relabel f hz, List.mem_map]
+  have e : bridge between (b.map (List.map f)).reverse b = seamEdges f b := by
+    cases b <;> simp [bridge, seamEdges, List.getLast?_reverse]
+  rw [e]; simp only [or_assoc, or_left_comm, or_comm]
+
+/-- A nonempty horizontal run of ones with empty margins. -/
+private def trimmed (l m r : Nat) : Row :=
+  List.replicate l 0 ++ List.replicate (m+1) 1 ++ List.replicate r 0
+
+private theorem cells_append (xs ys : Row) : cells (xs ++ ys) = cells xs + cells ys := by
+  induction xs <;> simp_all [cells, Nat.add_assoc]
+
+private theorem cells_replicate (c m : Nat) :
+    cells (List.replicate m c) = if c = 0 then 0 else m := by
+  induction m with
+  | zero => simp [cells]
+  | succ m ih => rw [List.replicate_succ, cells, ih]; split <;> omega
+
+private theorem cells_trimmed (l m r : Nat) : cells (trimmed l m r) = m+1 := by
+  simp [trimmed, cells_append, cells_replicate]
+
+private theorem across_zeros (n : Nat) : across (List.replicate n 0) = [] := by
+  induction n with
+  | zero => rfl
+  | succ n ih => cases n <;> simp_all [List.replicate_succ, across, edge]
+
+private theorem across_trimmed (l m r : Nat) : (across (trimmed l m r)).length = m := by
+  have tail : (across (List.replicate (m+1) 1 ++ List.replicate r 0)).length = m := by
+    induction m with
+    | zero =>
+      cases r with
+      | zero => rfl
+      | succ r => simpa [List.replicate_succ, across, edge] using congrArg List.length (across_zeros (r+1))
+    | succ m ih =>
+      rw [List.replicate_succ] at ih
+      simp only [List.replicate_succ, List.cons_append, across, edge, List.length_append] at ih ⊢
+      simp_all [Nat.add_comm]
+  induction l with
+  | zero => simpa [trimmed] using tail
+  | succ l ih =>
+    cases l with
+    | zero => simpa [trimmed, List.replicate_succ, across, edge] using tail
+    | succ l =>
+      simpa [trimmed, List.replicate_succ, across, edge] using ih
+
+private theorem between_full (r : Row) (w : Nat) (h : r.length ≤ w) :
+    (between r (List.replicate w 1)).length = cells r := by
+  induction r generalizing w with
+  | nil => simp [between, cells]
+  | cons a r ih =>
+    cases w with
+    | zero => simp at h
+    | succ w =>
+      have h' : r.length ≤ w := by simpa using h
+      simp only [List.replicate_succ, between, cells, List.length_append, ih w h']
+      by_cases a = 0 <;> simp [edge, *]
+
+private theorem area_append (b d : Board) : area (b ++ d) = area b + area d := by
+  induction b <;> simp_all [area, Nat.add_assoc]
+
+private theorem middle_area (r : Row) (n : Nat) :
+    area (List.replicate n r) = n * cells r := by
+  induction n <;> simp_all [List.replicate_succ, area, Nat.add_mul, Nat.add_comm]
+
+private theorem horizontal_append (b d : Board) : horizontal (b ++ d) = horizontal b ++ horizontal d := by
+  simp only [horizontal_flatMap, List.flatMap_append]
+
+private theorem middle_horizontal (r : Row) (n : Nat) :
+    (horizontal (List.replicate n r)).length = n * (across r).length := by
+  induction n <;> simp_all [List.replicate_succ, horizontal, Nat.add_mul, Nat.add_comm]
+
+private theorem core_vertical (r s t : Row) (m : Nat) :
+    (vertical (r :: (List.replicate (m+1) s ++ [t]))).length =
+    (between r s).length + m*(between s s).length + (between s t).length := by
+  induction m generalizing r with
+  | zero => simp [vertical]
+  | succ m ih =>
+    have h := ih s
+    rw [List.replicate_succ] at h
+    rw [List.replicate_succ, List.replicate_succ]
+    simp only [List.cons_append, vertical, List.length_append] at h ⊢
+    simp only [Nat.add_mul, Nat.one_mul]; omega
+
+/-- Delete corner segments from the first and last rows of a square.
+The two corner cuts of each outer row have total lengths l+u and r+v. -/
+def cornerBoard (k l u r v : Nat) : Board :=
+  let w := 2*k+2
+  trimmed l (w-1-l-u) u ::
+    (List.replicate (2*k) (List.replicate w 1) ++ [trimmed r (w-1-r-v) v])
+
+/-- The geometry supplies the target area and exactly one spare adjacency for
+every k and every distribution of the k removed squares over these corners. -/
+theorem cornerBoard_counts (k l u r v : Nat) (cuts : l+u+r+v = k) :
+    area (cornerBoard k l u r v) = target k ∧
+    (edges (cornerBoard k l u r v)).length = (required (4*k+3)).length + 1 := by
+  cases k with
+  | zero =>
+    have hl : l = 0 := by omega
+    have hu : u = 0 := by omega
+    have hr : r = 0 := by omega
+    have hv : v = 0 := by omega
+    subst l; subst u; subst r; subst v; decide
+  | succ k =>
+    let w := 2*(k+1)+2
+    let top := trimmed l (w-1-l-u) u
+    let bot := trimmed r (w-1-r-v) v
+    let full := List.replicate w 1
+    have lt : top.length = w := by simp [top,trimmed,w]; omega
+    have lb : bot.length = w := by simp [bot,trimmed,w]; omega
+    have hf : cells full = w := by simp [full,cells_replicate]
+    have ht := cells_trimmed l (w-1-l-u) u
+    have hb := cells_trimmed r (w-1-r-v) v
+    have atp := across_trimmed l (w-1-l-u) u
+    have abt := across_trimmed r (w-1-r-v) v
+    have af : (across full).length = w-1 := by
+      have eq : full = trimmed 0 (w-1) 0 := by simp [full,trimmed,w]
+      rw [eq, across_trimmed]
+    have bt := between_full top w (Nat.le_of_eq lt)
+    have bb := between_full bot w (Nat.le_of_eq lb)
+    have bf := between_full full w (by simp [full])
+    change cells top = _ at ht
+    change cells bot = _ at hb
+    change (across top).length = _ at atp
+    change (across bot).length = _ at abt
+    change (between top full).length = _ at bt
+    change (between bot full).length = _ at bb
+    change (between full full).length = _ at bf
+    have vm := core_vertical top full bot (2*k+1)
+    rw [show 2*k+1+1 = 2*(k+1) by omega, between_comm full bot, bt,bb,bf,hf,ht,hb] at vm
+    have hm : (horizontal (cornerBoard (k+1) l u r v)).length =
+        (w-1-l-u) + (2*(k+1))* (w-1) + (w-1-r-v) := by
+      change (across top ++ horizontal (List.replicate (2*(k+1)) full ++ [bot])).length = _
+      rw [horizontal_append]
+      simp only [List.length_append, middle_horizontal, horizontal, List.append_nil,af,atp,abt]
+      omega
+    have am : area (cornerBoard (k+1) l u r v) =
+        (w-1-l-u+1) + (2*(k+1))*w + (w-1-r-v+1) := by
+      change cells top + area (List.replicate (2*(k+1)) full ++ [bot]) = _
+      simp [area_append,middle_area,area,hf,ht,hb,Nat.add_assoc]
+    have he := required_twice (k+1)
+    change (vertical (cornerBoard (k+1) l u r v)).length = _ at vm
+    have w1 : w-1 = 2*k+3 := by dsimp [w]; omega
+    rw [w1] at hm
+    simp only [w, Nat.add_mul, Nat.mul_add, Nat.one_mul, Nat.mul_one, Nat.mul_assoc,
+      Nat.mul_left_comm k 2 k] at am hm vm
+    have he' : 2*(required (4*(k+1)+3)).length = 16*(k*k)+52*k+42 := by
+      rw [he]; simp only [Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one]; omega
+    constructor
+    · simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one]; omega
+    · simp only [edges,List.length_append]; omega
+
+/-- Filling some zeroes keeps the dimensions, coordinates and existing colors. -/
+def fillsRow : Row → Row → Prop
+  | [], [] => True
+  | a :: r, b :: s => (a = 0 ∨ a = b) ∧ fillsRow r s
+  | _, _ => False
+
+def Fills : Board → Board → Prop
+  | [], [] => True
+  | r :: rs, s :: ss => fillsRow r s ∧ Fills rs ss
+  | _, _ => False
+
+private theorem append_subset {as bs cs ds : List Pair} (h : as ⊆ cs) (h' : bs ⊆ ds) :
+    as ++ bs ⊆ cs ++ ds := by
+  intro p hp
+  exact List.mem_append.mpr ((List.mem_append.mp hp).imp (fun hx => h hx) (fun hx => h' hx))
+
+private theorem retain_edge {a b a' b' : Nat} (ha : a = 0 ∨ a = a')
+    (hb : b = 0 ∨ b = b') : edge a b ⊆ edge a' b' := by
+  rcases ha with h | h <;> rcases hb with g | g <;> simp [edge,h,g]
+
+private theorem retain_across {r s : Row} (h : fillsRow r s) : across r ⊆ across s := by
+  induction r generalizing s with
+  | nil => simp [across]
+  | cons a r ih =>
+    cases s with
+    | nil => contradiction
+    | cons b s =>
+      obtain ⟨ha,hr⟩ := h
+      cases r with
+      | nil => simp [across]
+      | cons a' r =>
+        cases s with
+        | nil => contradiction
+        | cons b' s =>
+          exact append_subset (retain_edge ha hr.1) (ih hr)
+
+private theorem retain_between {r s r' s' : Row} (hr : fillsRow r r') (hs : fillsRow s s') :
+    between r s ⊆ between r' s' := by
+  induction r generalizing r' s s' with
+  | nil => simp [between]
+  | cons a r ih =>
+    cases s with
+    | nil => simp [between]
+    | cons b s =>
+      cases r' with
+      | nil => contradiction
+      | cons a' r' =>
+        cases s' with
+        | nil => contradiction
+        | cons b' s' =>
+          exact append_subset (retain_edge hr.1 hs.1) (ih hr.2 hs.2)
+
+theorem Fills.retains {b d : Board} (h : Fills b d) : edges b ⊆ edges d := by
+  have he : horizontal b ⊆ horizontal d ∧ vertical b ⊆ vertical d := by
+    induction b generalizing d with
+    | nil => simp [horizontal, vertical]
+    | cons r b ih =>
+      cases d with
+      | nil => contradiction
+      | cons s d =>
+        obtain ⟨hr,hb⟩ := h
+        obtain ⟨hh,hv⟩ := ih hb
+        refine ⟨append_subset (retain_across hr) hh, ?_⟩
+        cases b with
+        | nil => simp [vertical]
+        | cons r' b =>
+          cases d with
+          | nil => contradiction
+          | cons s' d => exact append_subset (retain_between hr hb.1) hv
+  exact append_subset he.1 he.2
+
+/-- This is precisely the list of pairs still missing from the reflected board. -/
+def missingAfterReflection (n : Nat) (f : Nat → Nat) (b : Board) : List Pair :=
+  let es := edges b
+  let images := es.map (relabelPair f)
+  let seam := seamEdges f b
+  (required n).filter (fun p => !(es.contains p || images.contains p || seam.contains p))
+
+theorem mem_missingAfterReflection (n : Nat) (f : Nat → Nat)
+    (hz : ∀ a, f a = 0 ↔ a = 0) (b : Board) (p : Pair) :
+    p ∈ missingAfterReflection n f b ↔ p ∈ required n ∧ p ∉ edges (doubled f b) := by
+  simp [missingAfterReflection, mem_edges_doubled f hz, List.mem_map, and_assoc]
+
+/-- For any number of colors and any half-board, filling zeroes yields a
+solution iff the added contacts cover the missing pairs, assuming the final
+colors and connectivity are valid. -/
+theorem solves_by_reflection (n : Nat) (f : Nat → Nat) (hz : ∀ a, f a = 0 ↔ a = 0)
+    (b d : Board) (keep : Fills (doubled f b) d) (bounds : ∀ r ∈ d, ∀ c ∈ r, c ≤ n)
+    (conn : Connected d) :
+    Solves n d ↔ missingAfterReflection n f b ⊆ edges d := by
+  constructor
+  · intro h p hp
+    exact h.2.2 p ((mem_missingAfterReflection n f hz b p).mp hp).1
+  · intro h
+    refine ⟨bounds,conn,?_⟩
+    intro p hp
+    by_cases old : p ∈ edges (doubled f b)
+    · exact keep.retains old
+    · exact h ((mem_missingAfterReflection n f hz b p).mpr ⟨hp,old⟩)
+
+/-- Swap 1 with 2, 3 with 4, and so on. The exceptional color n and the
+empty-cell marker 0 stay fixed (used with odd n). -/
+def swapMate (n c : Nat) :=
+  if c = 0 ∨ c = n then c else if c % 2 = 0 then c-1 else c+1
+
+theorem swapMate_zero (n c : Nat) : swapMate n c = 0 ↔ c = 0 := by
+  unfold swapMate
+  split <;> rename_i h
+  · rfl
+  · split <;> omega
+
+/-- Group i represents the two colors 2i+1 and 2i+2. Reflection flips the bit. -/
+def groupColor (i : Nat) (s : Bool) : Nat := 2*i + (if s then 2 else 1)
+
+def matePair (i : Nat) : Pair := (groupColor i false,groupColor i true)
+
+/-- A half-board must see both relative signs between distinct ordinary groups
+and one sign of each group next to the exceptional color. -/
+def HalfDesign (m : Nat) (b : Board) : Prop :=
+  (∀ i j : Fin m, i < j → ∀ opposite : Bool, ∃ s : Bool,
+    (groupColor i.val s,groupColor j.val (if opposite then !s else s)) ∈ edges b) ∧
+  (∀ i : Fin m, ∃ s : Bool, (groupColor i.val s,2*m+1) ∈ edges b)
+
+private theorem groupColor_lt {i j : Nat} (h : i < j) (s t : Bool) :
+    groupColor i s < groupColor j t := by cases s <;> cases t <;> simp [groupColor] <;> omega
+
+private theorem groupColor_below {i m : Nat} (h : i < m) (s : Bool) :
+    groupColor i s < 2*m+1 := by cases s <;> simp [groupColor] <;> omega
+
+private theorem groupColor_flip {i m : Nat} (h : i < m) (s : Bool) :
+    swapMate (2*m+1) (groupColor i s) = groupColor i (!s) := by
+  cases s <;> simp [groupColor,swapMate] <;> (repeat' split) <;> omega
+
+private theorem groupColor_repr {m a : Nat} (hpos : 0 < a) (hlt : a < 2*m+1) :
+    ∃ i : Fin m, ∃ s, a = groupColor i.val s := by
+  let i := (a-1)/2
+  refine ⟨⟨i,by dsimp [i]; omega⟩,?_,?_⟩
+  · exact decide (a%2 = 0)
+  · simp only [groupColor,decide_eq_true_eq]; dsimp [i]; split <;> omega
+
+private theorem both_doubled {m : Nat} {b : Board} {p : Pair} (h : p ∈ edges b) :
+    p ∈ edges (doubled (swapMate (2*m+1)) b) ∧
+    relabelPair (swapMate (2*m+1)) p ∈ edges (doubled (swapMate (2*m+1)) b) := by
+  constructor
+  · exact (mem_edges_doubled _ (swapMate_zero _) _ _).mpr (.inl h)
+  · exact (mem_edges_doubled _ (swapMate_zero _) _ _).mpr (.inr (.inl ⟨p,h,rfl⟩))
+
+private theorem HalfDesign.cross {m : Nat} {b : Board} (h : HalfDesign m b)
+    (i j : Fin m) (lt : i < j) (s t : Bool) :
+    (groupColor i.val s,groupColor j.val t) ∈ edges (doubled (swapMate (2*m+1)) b) := by
+  obtain ⟨u,hu⟩ := h.1 i j lt (s != t)
+  obtain ⟨left,right⟩ := both_doubled (m := m) hu
+  simp only [relabelPair,groupColor_flip i.isLt,groupColor_flip j.isLt] at right
+  rw [Nat.min_eq_left (Nat.le_of_lt (groupColor_lt lt _ _)),
+    Nat.max_eq_right (Nat.le_of_lt (groupColor_lt lt _ _))] at right
+  cases s <;> cases t <;> cases u <;> first | exact left | exact right
+
+private theorem HalfDesign.star {m : Nat} {b : Board} (h : HalfDesign m b)
+    (i : Fin m) (s : Bool) :
+    (groupColor i.val s,2*m+1) ∈ edges (doubled (swapMate (2*m+1)) b) := by
+  obtain ⟨u,hu⟩ := h.2 i
+  obtain ⟨left,right⟩ := both_doubled (m := m) hu
+  have self : swapMate (2*m+1) (2*m+1) = 2*m+1 := by simp [swapMate]
+  simp only [relabelPair,self,groupColor_flip i.isLt] at right
+  rw [Nat.min_eq_left (Nat.le_of_lt (groupColor_below i.isLt _)),
+    Nat.max_eq_right (Nat.le_of_lt (groupColor_below i.isLt _))] at right
+  cases s <;> cases u <;> first | exact left | exact right
+
+/-- After reflection, the only remaining obligations are mate pairs.
+They can be supplied by the seam or listed as exceptions for a final fill. -/
+theorem HalfDesign.covers {m : Nat} {b : Board} (h : HalfDesign m b) (exceptions : List Pair)
+    (seam : ∀ i : Fin m, matePair i.val ∈ seamEdges (swapMate (2*m+1)) b ∨
+      matePair i.val ∈ exceptions) :
+    ∀ z ∈ required (2*m+1), z ∈ edges (doubled (swapMate (2*m+1)) b) ∨ z ∈ exceptions := by
+  rintro ⟨a,d⟩ hz
+  obtain ⟨ap,ad,dn⟩ := (mem_required _ _ _).mp hz
+  obtain ⟨i,s,rfl⟩ := groupColor_repr ap (by omega : a < 2*m+1)
+  by_cases df : d = 2*m+1
+  · subst d; exact Or.inl (h.star i s)
+  · obtain ⟨j,t,rfl⟩ := groupColor_repr (by omega : 0 < d) (by omega : d < 2*m+1)
+    by_cases ij : i < j
+    · exact Or.inl (h.cross i j ij s t)
+    · have eq : i = j := by
+        apply Fin.ext
+        have le : j.val ≤ i.val := by omega
+        by_cases e : j.val < i.val
+        · have := groupColor_lt e t s; omega
+        · omega
+      subst j
+      have es : s = false := by cases s <;> cases t <;> simp_all [groupColor] <;> omega
+      have et : t = true := by cases t <;> simp_all [groupColor]
+      subst s; subst t
+      rcases seam i with yes | ex
+      · exact Or.inl ((mem_edges_doubled _ (swapMate_zero _) _ _).mpr (.inr (.inr yes)))
+      · exact Or.inr ex
+
+
+
+private instance decFillsRow : (r s : Row) → Decidable (fillsRow r s)
+  | [], [] => isTrue True.intro
+  | _ :: _, [] | [], _ :: _ => isFalse id
+  | a :: r, b :: s =>
+    let _ := decFillsRow r s
+    inferInstanceAs (Decidable ((a = 0 ∨ a = b) ∧ fillsRow r s))
+
+private instance decFills : (b d : Board) → Decidable (Fills b d)
+  | [], [] => isTrue True.intro
+  | _ :: _, [] | [], _ :: _ => isFalse id
+  | r :: b, s :: d =>
+    let _ := decFills b d
+    inferInstanceAs (Decidable (fillsRow r s ∧ Fills b d))
+
+/-- A simple witness for existence at every positive color count. Each
+required pair is placed consecutively on a single horizontal row. -/
+private def stripRow (n : Nat) : Row :=
+  1 :: (required n).flatMap (fun p => [p.1,p.2])
+
+private theorem strip_colors {n : Nat} (hn : 1 ≤ n) (c : Nat) (h : c ∈ stripRow n) :
+    0 < c ∧ c ≤ n := by
+  rcases List.mem_cons.mp h with h | h
+  · subst c; omega
+  · obtain ⟨⟨a,b⟩, hp, hc⟩ := List.mem_flatMap.mp h
+    have := (mem_required n a b).mp hp
+    simp at hc
+    rcases hc with e | e <;> omega
+
+private theorem across_prefix (l r : Row) : across r ⊆ across (l ++ r) := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    intro p hp
+    have old := ih hp
+    cases e : l ++ r with
+    | nil => rw [e] at old; contradiction
+    | cons b xs => simp [e, across, old, e ▸ old]
+
+private theorem strip_covers {n : Nat} (p : Pair) (hp : p ∈ required n) :
+    p ∈ edges [stripRow n] := by
+  obtain ⟨l,r,e⟩ := List.append_of_mem hp
+  rcases p with ⟨a,b⟩
+  obtain ⟨ha,hab,_⟩ := (mem_required n a b).mp hp
+  have hb : 0 < b := by omega
+  have h : (a,b) ∈ across (a :: b :: r.flatMap (fun q => [q.1,q.2])) := by
+    simp [across, edge, Nat.ne_of_gt ha, Nat.ne_of_gt hb, Nat.min_eq_left (Nat.le_of_lt hab),
+      Nat.max_eq_right (Nat.le_of_lt hab)]
+  have h' := across_prefix (1 :: l.flatMap (fun q : Pair => [q.1,q.2])) _ h
+  simpa [edges,horizontal,vertical,stripRow,e] using h'
+
+private def lineSites (x : Nat) : Nat → List Point
+  | 0 => []
+  | n+1 => (x,0) :: lineSites (x+1) n
+
+private theorem line_sites (r : Row) (x : Nat) (h : ∀ c ∈ r, c ≠ 0) :
+    (r.zipIdx x).filterMap (fun (c,i) => if c = 0 then none else some (i,0)) =
+    lineSites x r.length := by
+  induction r generalizing x with
+  | nil => rfl
+  | cons a r ih =>
+    have ha := h a (by simp)
+    have hr := ih (x+1) (fun c hc => h c (by simp [hc]))
+    simpa [List.zipIdx_cons,ha,lineSites] using hr
+
+private theorem line_attaches (x n : Nat) (seen : List Point) (h : (x,0) ∈ seen) :
+    attaches seen (lineSites (x+1) n) = true := by
+  induction n generalizing x seen with
+  | zero => rfl
+  | succ n ih =>
+    apply Bool.and_eq_true_iff.mpr
+    exact ⟨List.any_eq_true.mpr ⟨(x,0),h,by simp [adjacent]⟩,
+      ih (x+1) _ (by simp)⟩
+
+theorem exists_board {n : Nat} (hn : 1 ≤ n) : ∃ b, Solves n b := by
+  refine ⟨[stripRow n], ?_, ?_, strip_covers⟩
+  · intro r hr c hc
+    have e : r = stripRow n := by simpa using hr
+    subst r; exact (strip_colors hn c hc).2
+  · have e : sites [stripRow n] = lineSites 0 (stripRow n).length := by
+      simpa [sites] using line_sites (stripRow n) 0
+        (fun c hc => Nat.ne_of_gt (strip_colors hn c hc).1)
+    rw [Connected,e]
+    exact ⟨(0,0),_, .refl _, line_attaches 0 _ _ (by simp)⟩
+
+private theorem least_of_witness (p : Nat → Prop) {t : Nat} (h : p t) :
+    ∃ m, p m ∧ ∀ x, p x → m ≤ x := by
+  induction t using Nat.strongRecOn with
+  | ind t ih =>
+    by_cases smaller : ∃ y, y < t ∧ p y
+    · obtain ⟨y,hy,hp⟩ := smaller
+      exact ih y hy hp
+    · exact ⟨t,h,fun x hx => Nat.le_of_not_gt (fun hlt => smaller ⟨x,hlt,hx⟩)⟩
+
+theorem minimum_exists {n : Nat} (hn : 1 ≤ n) : ∃ m, IsMinimum n m := by
+  obtain ⟨b,hb⟩ := exists_board hn
+  let possible := fun m => ∃ d, Solves n d ∧ area d = m
+  obtain ⟨m,hm,least⟩ := least_of_witness possible (t := area b) ⟨b,hb,rfl⟩
+  exact ⟨m,hm,fun d hd => least (area d) ⟨d,hd,rfl⟩⟩
+
+/-- The least area for n positive colors, extended to zero by a(0)=0. -/
+noncomputable def a (n : Nat) : Nat :=
+  if hn : 1 ≤ n then Classical.choose (minimum_exists hn) else 0
+
+theorem minimum_a {n : Nat} (hn : 1 ≤ n) : IsMinimum n (a n) := by
+  simpa [a,hn] using Classical.choose_spec (minimum_exists hn)
+
+theorem minimum_iff_value {n m : Nat} (hn : 1 ≤ n) : IsMinimum n m ↔ a n = m := by
+  constructor
+  · intro h
+    obtain ⟨d,hd,ed⟩ := h.1
+    have aMin := minimum_a hn
+    obtain ⟨b,hb,eb⟩ := aMin.1
+    have lo := h.2 b hb
+    have hi := aMin.2 d hd
+    omega
+  · intro e; exact e ▸ minimum_a hn
+
+theorem conjecture_iff_values : Conjecture ↔ ∀ k, a (4*k+3) = target k := by
+  exact forall_congr' fun k => minimum_iff_value (by omega)
+
+/-- The optional entry distinguishes a written zero from a coordinate beyond
+the supplied rows. Zero padding can be included in a construction. -/
+def entry (b : Board) (p : Point) : Option Nat := b[p.2]?.bind (fun r => r[p.1]?)
+
+def fillAt (b : Board) (p : Point) (c : Nat) : Board :=
+  b.modify p.2 (fun r => r.set p.1 c)
+
+private def rowSitesFrom (r : Row) (x y : Nat) : List Point :=
+  (r.zipIdx x).filterMap (fun (c,i) => if c = 0 then none else some (i,y))
+
+private def sitesFrom (b : Board) (y : Nat) : List Point :=
+  (b.zipIdx y).flatMap (fun (r,j) => rowSitesFrom r 0 j)
+
+private theorem row_fills_self (r : Row) : fillsRow r r := by
+  induction r <;> simp_all [fillsRow]
+
+private theorem board_fills_self (b : Board) : Fills b b := by
+  induction b <;> simp_all [Fills, row_fills_self]
+
+private theorem row_set_data (r : Row) (i c x y : Nat)
+    (empty : r[i]? = some 0) (pos : 0 < c) :
+    fillsRow r (r.set i c) ∧ cells (r.set i c) = cells r + 1 ∧
+    (rowSitesFrom (r.set i c) x y).Perm ((x+i,y) :: rowSitesFrom r x y) := by
+  induction r generalizing i x with
+  | nil => simp at empty
+  | cons a r ih =>
+    cases i with
+    | zero =>
+      have h : a = 0 := by simpa using empty
+      subst a; simp [fillsRow,row_fills_self,cells,rowSitesFrom,Nat.ne_of_gt pos,Nat.add_comm]
+    | succ i =>
+      have ⟨f,size,perm⟩ := ih i (x+1) (by simpa using empty)
+      refine ⟨⟨Or.inr rfl,f⟩, ?_, ?_⟩
+      · simp [cells,size,Nat.add_assoc]
+      · simp only [rowSitesFrom,List.zipIdx_cons,List.filterMap_cons,List.set_cons_succ]
+        have eq : x+(i+1) = x+1+i := by omega
+        rw [eq]
+        by_cases ha : a = 0
+        · simpa [ha,rowSitesFrom] using perm
+        · simpa [ha,rowSitesFrom] using ((perm.cons (x,y)).trans (List.Perm.swap (x+1+i,y) (x,y) _))
+
+private theorem fill_data_from (b : Board) (x y offset c : Nat)
+    (empty : entry b (x,y) = some 0) (pos : 0 < c) :
+    Fills b (fillAt b (x,y) c) ∧ area (fillAt b (x,y) c) = area b + 1 ∧
+    (sitesFrom (fillAt b (x,y) c) offset).Perm ((x,offset+y) :: sitesFrom b offset) := by
+  induction b generalizing y offset with
+  | nil => simp [entry] at empty
+  | cons r rs ih =>
+    cases y with
+    | zero =>
+      have ⟨f,size,perm⟩ := row_set_data r x c 0 offset (by simpa [entry] using empty) pos
+      refine ⟨⟨f,board_fills_self rs⟩, ?_, ?_⟩
+      · change cells (r.set x c) + area rs = cells r + area rs + 1
+        omega
+      · simpa [fillAt, List.modify, sitesFrom] using perm.append_right (sitesFrom rs (offset+1))
+    | succ y =>
+      have ⟨f,size,perm⟩ := ih y (offset+1) (by simpa [entry] using empty)
+      refine ⟨⟨row_fills_self r,f⟩, ?_, ?_⟩
+      · change cells r + area (fillAt rs (x,y) c) = cells r + area rs + 1
+        omega
+      · have eq : offset+(y+1) = offset+1+y := by omega
+        rw [eq]
+        change (rowSitesFrom r 0 offset ++ sitesFrom (fillAt rs (x,y) c) (offset+1)).Perm _
+        exact (perm.append_left _).trans List.perm_middle
+
+private theorem rowSite_mem {r : Row} {i c : Nat} (h : r[i]? = some c) (hc : 0 < c)
+    (x y : Nat) : (x+i,y) ∈ rowSitesFrom r x y := by
+  induction r generalizing i x with
+  | nil => simp at h
+  | cons a r ih =>
+    cases i with
+    | zero =>
+      have eq : a = c := by simpa using h
+      simp [rowSitesFrom,eq,Nat.ne_of_gt hc]
+    | succ i =>
+      have mem := ih (i := i) (by simpa using h) (x+1)
+      have eq : x+(i+1) = x+1+i := by omega
+      rw [eq]
+      by_cases ha : a = 0 <;> simp [rowSitesFrom,ha] at * <;> simp_all
+
+private theorem site_of_entry {b : Board} {p : Point} {c : Nat}
+    (h : entry b p = some c) (hc : 0 < c) : p ∈ sites b := by
+  obtain ⟨x,y⟩ := p
+  suffices ∀ t, (x,t+y) ∈ sitesFrom b t from by simpa [sites,sitesFrom,rowSitesFrom] using this 0
+  induction b generalizing y with
+  | nil => simp [entry] at h
+  | cons r rs ih =>
+    intro t
+    cases y with
+    | zero =>
+      have mem := rowSite_mem (r := r) (i := x) (by simpa [entry] using h) hc 0 t
+      simpa [sitesFrom] using List.mem_append_left (sitesFrom rs (t+1)) (by simpa using mem : (x,t) ∈ rowSitesFrom r 0 t)
+    | succ y =>
+      have mem := ih (y := y) (by simpa [entry] using h) (t+1)
+      have eq : t+(y+1) = t+1+y := by omega
+      rw [eq]; exact List.mem_append_right _ mem
+
+private theorem attaches_append (seen xs ys : List Point) :
+    attaches seen (xs ++ ys) = (attaches seen xs && attaches (xs.reverse ++ seen) ys) := by
+  induction xs generalizing seen with
+  | nil => simp [attaches]
+  | cons a xs ih => simp [attaches,ih,Bool.and_assoc,List.append_assoc]
+
+private theorem connected_plus_site {b d : Board} {p q : Point} (h : Connected b)
+    (same : (sites d).Perm (p :: sites b)) (hq : q ∈ sites b) (adj : adjacent p q = true) :
+    Connected d := by
+  obtain ⟨root,rest,order,joins⟩ := h
+  refine ⟨root,rest ++ [p], ?_, ?_⟩
+  · exact ((List.perm_append_singleton p (root::rest)).trans (order.cons p)).trans same.symm
+  · have old := order.mem_iff.mpr hq
+    have seen : q ∈ rest.reverse ++ [root] := by
+      simpa [List.mem_cons,or_comm] using old
+    rw [attaches_append,joins]
+    simpa [attaches] using (List.any_eq_true.mpr ⟨q,seen,adj⟩ :
+      (rest.reverse ++ [root]).any (adjacent p) = true)
+
+private theorem entry_fill {b : Board} {p q : Point} {c : Nat} (empty : entry b p = some 0) :
+    entry (fillAt b p c) q = if p = q then some c else entry b q := by
+  rcases p with ⟨x,y⟩; rcases q with ⟨u,v⟩
+  by_cases hy : y = v
+  · subst v
+    cases e : b[y]? with
+    | none => simp [entry,e] at empty
+    | some r =>
+      have hr : r[x]? = some 0 := by simpa [entry,e] using empty
+      have hx := (List.getElem?_eq_some_iff.mp hr).choose
+      by_cases hu : x = u
+      · subst u; simp [entry,fillAt,e,hx]
+      · simp [entry,fillAt,e,hu]
+  · simp [entry,fillAt,hy]
+
+private theorem bounds_at {n : Nat} {b : Board} :
+    (∀ r ∈ b, ∀ c ∈ r, c ≤ n) ↔ (∀ p c, entry b p = some c → c ≤ n) := by
+  constructor
+  · intro h p c e
+    unfold entry at e
+    cases eq : b[p.2]? with
+    | none => simp [eq] at e
+    | some r =>
+      exact h r (List.mem_of_getElem? eq) c
+        (List.mem_of_getElem? (by simpa [eq] using e : r[p.1]? = some c))
+  · intro h r hr c hc
+    obtain ⟨y,hy⟩ := List.mem_iff_getElem?.mp hr
+    obtain ⟨x,hx⟩ := List.mem_iff_getElem?.mp hc
+    exact h (x,y) c (by simp [entry,hy,hx])
+
+private theorem row_right_edge {r : Row} {i a d : Nat} (ha : r[i]? = some a)
+    (hd : r[i+1]? = some d) : edge a d ⊆ across r := by
+  induction r generalizing i with
+  | nil => simp at ha
+  | cons p r ih =>
+    cases r with
+    | nil => simp at hd
+    | cons q r =>
+      cases i with
+      | zero =>
+        have ep : p = a := by simpa using ha
+        have eq : q = d := by simpa using hd
+        simp [across,ep,eq,List.subset_append_left]
+      | succ i => exact fun _ h => List.mem_append_right _ (ih (by simpa using ha) (by simpa using hd) h)
+
+private theorem column_down_edge {r s : Row} {i a d : Nat} (ha : r[i]? = some a)
+    (hd : s[i]? = some d) : edge a d ⊆ between r s := by
+  induction r generalizing i s with
+  | nil => simp at ha
+  | cons p r ih =>
+    cases s with
+    | nil => simp at hd
+    | cons q s =>
+      cases i with
+      | zero =>
+        have ep : p = a := by simpa using ha
+        have eq : q = d := by simpa using hd
+        exact fun z hz => List.mem_append_left _ (ep ▸ eq ▸ hz)
+      | succ i => exact fun _ h => List.mem_append_right _ (ih (by simpa using ha) (by simpa using hd) h)
+
+private theorem right_edge {b : Board} {x y a d : Nat} (ha : entry b (x,y) = some a)
+    (hd : entry b (x+1,y) = some d) : edge a d ⊆ horizontal b := by
+  induction b generalizing y with
+  | nil => simp [entry] at ha
+  | cons r b ih =>
+    cases y with
+    | zero => exact fun _ h => List.mem_append_left _ (row_right_edge
+        (r := r) (i := x) (by simpa [entry] using ha) (by simpa [entry] using hd) h)
+    | succ y => exact fun _ h => List.mem_append_right _ (ih (by simpa [entry] using ha) (by simpa [entry] using hd) h)
+
+private theorem down_edge {b : Board} {x y a d : Nat} (ha : entry b (x,y) = some a)
+    (hd : entry b (x,y+1) = some d) : edge a d ⊆ vertical b := by
+  induction b generalizing y with
+  | nil => simp [entry] at ha
+  | cons r b ih =>
+    cases b with
+    | nil => simp [entry] at hd
+    | cons s b =>
+      cases y with
+      | zero => exact fun _ h => List.mem_append_left _ (column_down_edge (r := r) (s := s) (i := x)
+          (by simpa [entry] using ha) (by simpa [entry] using hd) h)
+      | succ y => exact fun _ h => List.mem_append_right _ (ih (by simpa [entry] using ha) (by simpa [entry] using hd) h)
+
+private theorem edge_comm (a d : Nat) : edge a d = edge d a := by
+  simp only [edge, or_comm (a := a = 0), Nat.min_comm a d, Nat.max_comm a d]
+
+theorem contact_of_adjacent_entries {b : Board} {p q : Point} {a d : Nat}
+    (ha : entry b p = some a) (hd : entry b q = some d) (hadj : adjacent p q = true) :
+    edge a d ⊆ edges b := by
+  rcases p with ⟨x,y⟩; rcases q with ⟨u,v⟩
+  simp [adjacent] at hadj
+  rcases hadj with ⟨rfl,e|e⟩ | ⟨rfl,e|e⟩
+  · subst v; exact fun _ h => List.mem_append_right _ (down_edge ha hd h)
+  · subst y; rw [edge_comm]; exact fun _ h => List.mem_append_right _ (down_edge hd ha h)
+  · subst u; exact fun _ h => List.mem_append_left _ (right_edge ha hd h)
+  · subst x; rw [edge_comm]; exact fun _ h => List.mem_append_left _ (right_edge hd ha h)
+
+/-- An oriented grid edge carrying prescribed unsigned labels. -/
+structure Contact (b : Board) (a d : Nat) where
+  start : Point
+  stop : Point
+  startEntry : entry b start = some a
+  stopEntry : entry b stop = some d
+  neighbors : adjacent start stop = true
+
+/-- An unsigned ordinary group is encoded by i+1; m+1 is the singleton. -/
+def signedLabel (m g : Nat) (s : Bool) : Nat :=
+  if g = 0 then 0 else if g = m+1 then 2*m+1 else groupColor (g-1) s
+
+def signedBoard (m : Nat) (b : Board) (s : Point → Bool) : Board :=
+  b.mapIdx fun y r => r.mapIdx fun x g => signedLabel m g (s (x,y))
+
+private theorem entry_signed {m : Nat} {b : Board} (s : Point → Bool)
+    {p : Point} {g : Nat} (h : entry b p = some g) :
+    entry (signedBoard m b s) p = some (signedLabel m g (s p)) := by
+  rcases p with ⟨x,y⟩
+  unfold entry at h ⊢
+  cases r : b[y]? with
+  | none => simp [r] at h
+  | some row => simp [signedBoard,r,show row[x]? = some g by simpa [r] using h]
+
+private theorem label_ordinary {m : Nat} (i : Fin m) (s : Bool) :
+    signedLabel m (i.val+1) s = groupColor i.val s := by
+  have h : i.val ≠ m := by omega
+  simp [signedLabel,h]
+
+private theorem label_singleton (m : Nat) (s : Bool) :
+    signedLabel m (m+1) s = 2*m+1 := by simp [signedLabel]
+
+private theorem Contact.signed {m a d : Nat} {b : Board} (c : Contact b a d)
+    (s : Point → Bool) :
+    edge (signedLabel m a (s c.start)) (signedLabel m d (s c.stop)) ⊆
+      edges (signedBoard m b s) :=
+  contact_of_adjacent_entries (entry_signed _ c.startEntry) (entry_signed _ c.stopEntry) c.neighbors
+
+private theorem pair_in_edge {a d : Nat} (ha : 0 < a) (h : a < d) :
+    (a,d) ∈ edge a d := by
+  simp [edge, Nat.ne_of_gt ha, Nat.ne_of_gt (Nat.lt_trans ha h),
+    Nat.min_eq_left (Nat.le_of_lt h), Nat.max_eq_right (Nat.le_of_lt h)]
+
+private theorem groupColor_pos (i : Nat) (s : Bool) : 0 < groupColor i s := by
+  cases s <;> simp [groupColor] <;> omega
+
+/-- For each pair of groups choose two grid edges. Their four endpoint bits
+must sum to 1 modulo 2. A contact with the singleton has no sign constraint. -/
+theorem halfDesign_of_contact_parities {m : Nat} {b : Board} (s : Point → Bool)
+    (crossings : ∀ i j : Fin m, i < j → Bool → Contact b (i.val+1) (j.val+1))
+    (stars : ∀ i : Fin m, Contact b (i.val+1) (m+1))
+    (parity : ∀ i j : Fin m, ∀ lt : i < j,
+      let e := crossings i j lt false
+      let f := crossings i j lt true
+      (s e.start != s e.stop) != (s f.start != s f.stop)) :
+    HalfDesign m (signedBoard m b s) := by
+  constructor
+  · intro i j lt op
+    have pick : ∃ t : Bool, (s (crossings i j lt t).start != s (crossings i j lt t).stop) = op := by
+      have h := parity i j lt
+      dsimp only at h
+      cases op <;> cases h₁ : (s (crossings i j lt false).start != s (crossings i j lt false).stop) <;>
+        cases h₂ : (s (crossings i j lt true).start != s (crossings i j lt true).stop) <;>
+        simp_all
+    obtain ⟨t,ht⟩ := pick
+    let c := crossings i j lt t
+    have ht' : (s c.start != s c.stop) = op := ht
+    have signs : s c.stop = (if op then !(s c.start) else s c.start) := by
+      cases op <;> cases h₁ : s c.start <;> cases h₂ : s c.stop <;> simp_all
+    refine ⟨s c.start,?_⟩
+    rw [← signs]
+    have h := c.signed (m := m) s
+    simp only [label_ordinary] at h
+    exact h (pair_in_edge (groupColor_pos _ _) (groupColor_lt lt _ _))
+  · intro i
+    let c := stars i
+    refine ⟨s c.start,?_⟩
+    have h := c.signed (m := m) s
+    simp only [label_ordinary,label_singleton] at h
+    exact h (pair_in_edge (groupColor_pos _ _) (groupColor_below i.isLt _))
+
+abbrev Signs := Point → Bool
+
+def toggleSign (s : Signs) (x : Point) : Signs :=
+  fun y => s y != (y == x)
+
+private def parityOf (s : Signs) : List Point → Bool
+  | [] => false
+  | x :: xs => s x != parityOf s xs
+
+private theorem parity_toggle (s : Signs) (x : Point) (ps : List Point) :
+    parityOf (toggleSign s x) ps = (parityOf s ps != parityOf (fun y => y == x) ps) := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [parityOf,toggleSign,ih]
+    cases s p <;> cases p == x <;> cases parityOf s ps <;> cases parityOf (fun y => y == x) ps <;> rfl
+
+private def toggleMember (p : Point) (xs : List Point) : List Point :=
+  if p ∈ xs then xs.erase p else p :: xs
+
+private theorem parity_erase (s : Signs) (p : Point) :
+    ∀ xs : List Point, p ∈ xs → parityOf s (xs.erase p) = (s p != parityOf s xs) := by
+  intro xs
+  induction xs with
+  | nil => simp
+  | cons q xs ih =>
+    intro h
+    by_cases eq : q = p
+    · subst q
+      simp only [List.erase_cons_head,parityOf]
+      cases s p <;> cases parityOf s xs <;> rfl
+    · have mem : p ∈ xs := by simpa [eq,Ne.symm eq] using h
+      rw [List.erase_cons_tail (by simpa using eq : ¬ (q == p) = true)]
+      simp only [parityOf,ih mem]
+      cases s p <;> cases s q <;> cases parityOf s xs <;> rfl
+
+private theorem parity_toggleMember (s : Signs) (p : Point) (xs : List Point) :
+    parityOf s (toggleMember p xs) = (s p != parityOf s xs) := by
+  unfold toggleMember
+  split
+  · exact parity_erase s p xs (by assumption)
+  · rfl
+
+private def xorSites (xs ys : List Point) := xs.foldr toggleMember ys
+
+private theorem parity_xorSites (s : Signs) (xs ys : List Point) :
+    parityOf s (xorSites xs ys) = (parityOf s xs != parityOf s ys) := by
+  induction xs with
+  | nil => simp [xorSites,parityOf]
+  | cons p ps ih =>
+    change parityOf s (toggleMember p (xorSites ps ys)) = ((s p != parityOf s ps) != parityOf s ys)
+    rw [parity_toggleMember,ih]
+    cases s p <;> cases parityOf s ps <;> cases parityOf s ys <;> rfl
+
+/-- A parity equation takes the XOR of the bits at its listed endpoints. -/
+structure SignEquation where
+  endpoints : List Point
+  rhs : Bool
+  deriving DecidableEq
+
+namespace SignEquation
+
+def residual (r : SignEquation) (s : Signs) := parityOf s r.endpoints != r.rhs
+
+def coeff (r : SignEquation) (x : Point) := parityOf (fun y => y == x) r.endpoints
+
+def add (r p : SignEquation) : SignEquation := ⟨xorSites r.endpoints p.endpoints,r.rhs != p.rhs⟩
+
+private theorem residual_add (r p : SignEquation) (s : Signs) :
+    (r.add p).residual s = (r.residual s != p.residual s) := by
+  simp only [add,residual,parity_xorSites]
+  cases parityOf s r.endpoints <;> cases parityOf s p.endpoints <;> cases r.rhs <;> cases p.rhs <;> rfl
+
+private theorem coeff_add (r p : SignEquation) (x : Point) :
+    (r.add p).coeff x = (r.coeff x != p.coeff x) := parity_xorSites _ _ _
+
+private theorem residual_toggle (r : SignEquation) (s : Signs) (x : Point) :
+    r.residual (toggleSign s x) = (r.residual s != r.coeff x) := by
+  simp only [residual,coeff,parity_toggle]
+  cases parityOf s r.endpoints <;> cases parityOf (fun y => y == x) r.endpoints <;> cases r.rhs <;> rfl
+
+end SignEquation
+
+def SatisfiesSigns (rs : List SignEquation) (s : Signs) : Prop :=
+  ∀ r ∈ rs, r.residual s = false
+
+private def clearSign (x : Point) (p r : SignEquation) :=
+  if r.coeff x then r.add p else r
+
+private theorem clear_coeff (x : Point) (p r : SignEquation) (hp : p.coeff x = true) :
+    (clearSign x p r).coeff x = false := by
+  cases h : r.coeff x <;> simp [clearSign,h,SignEquation.coeff_add,hp]
+
+private theorem satisfies_clear (x : Point) (p : SignEquation) (rs : List SignEquation)
+    (s : Signs) (hp : p.residual s = false) :
+    SatisfiesSigns (rs.map (clearSign x p)) s ↔ SatisfiesSigns rs s := by
+  have eq (r : SignEquation) : (clearSign x p r).residual s = r.residual s := by
+    cases h : r.coeff x <;> simp [clearSign,h,SignEquation.residual_add,hp]
+  simp only [SatisfiesSigns,List.forall_mem_map,eq]
+
+private theorem satisfies_toggle (rs : List SignEquation) (s : Signs) (x : Point)
+    (hx : ∀ r ∈ rs, r.coeff x = false) :
+    SatisfiesSigns rs (toggleSign s x) ↔ SatisfiesSigns rs s := by
+  constructor <;> intro h r hr <;> have e := SignEquation.residual_toggle r s x <;>
+    simpa [e,hx r hr] using h r hr
+
+private def setPivot (s : Signs) (x : Point) (p : SignEquation) : Signs :=
+  if p.residual s then toggleSign s x else s
+
+private theorem pivot_ok (s : Signs) (x : Point) (p : SignEquation) (hp : p.coeff x = true) :
+    p.residual (setPivot s x p) = false := by
+  cases h : p.residual s <;> simp [setPivot,h,SignEquation.residual_toggle,hp]
+
+private theorem restore_pivot (rs : List SignEquation) (s : Signs) (x : Point) (p : SignEquation)
+    (hp : p.coeff x = true) (hs : SatisfiesSigns (rs.map (clearSign x p)) s) :
+    SatisfiesSigns rs (setPivot s x p) := by
+  apply (satisfies_clear _ _ _ _ (pivot_ok _ _ _ hp)).mp
+  have free : ∀ r ∈ rs.map (clearSign x p), r.coeff x = false := by
+    simpa only [List.forall_mem_map] using fun r (_ : r ∈ rs) => clear_coeff x p r hp
+  unfold setPivot
+  split
+  · exact (satisfies_toggle _ _ _ free).mpr hs
+  · exact hs
+
+private def listSigns (ps : List Point) : Signs :=
+  fun x => parityOf (fun y => y == x) ps
+
+private def pivotList (ps : List Point) (x : Point) (p : SignEquation) :=
+  if p.residual (listSigns ps) then x :: ps else ps
+
+private theorem listSigns_pivot (ps : List Point) (x : Point) (p : SignEquation) :
+    listSigns (pivotList ps x p) = setPivot (listSigns ps) x p := by
+  unfold pivotList setPivot
+  split
+  · funext y
+    change ((x == y) != listSigns ps y) = (listSigns ps y != (y == x))
+    rw [show (x == y) = (y == x) by exact BEq.comm]
+    cases y == x <;> cases listSigns ps y <;> rfl
+  · rfl
+
+/-- Store the true pivots explicitly during back substitution. -/
+private def solveSignList : List Point → List SignEquation → Option (List Point)
+  | [], rs =>
+    if rs.all (fun r => !(r.residual (fun _ => false))) then some [] else none
+  | x :: xs, rs =>
+    match rs.find? (fun r => r.coeff x) with
+    | none => solveSignList xs rs
+    | some p => (solveSignList xs (rs.map (clearSign x p))).map (fun ps => pivotList ps x p)
+
+/-- Eliminate the listed variables over the field of two elements. -/
+def solveSigns (xs : List Point) (rs : List SignEquation) : Option Signs :=
+  (solveSignList xs rs).map listSigns
+
+private def Supported (xs : List Point) (s : Signs) := ∀ p, p ∉ xs → s p = false
+
+private theorem unset_supported {xs : List Point} {x : Point} {s : Signs}
+    (hs : Supported (x :: xs) s) :
+    Supported xs (if s x then toggleSign s x else s) := by
+  intro y hy
+  by_cases eq : y = x
+  · subst y; cases h : s x <;> simp [toggleSign,h]
+  · have ey := hs y (by simp [eq,hy])
+    cases h : s x <;> simp [toggleSign,h,eq,ey]
+
+private theorem solveSignList_sound (xs : List Point) (rs : List SignEquation) {ps : List Point}
+    (out : solveSignList xs rs = some ps) : SatisfiesSigns rs (listSigns ps) := by
+  induction xs generalizing rs ps with
+  | nil =>
+    simp only [solveSignList] at out
+    split at out
+    · rename_i h
+      cases out
+      simpa [SatisfiesSigns,listSigns,parityOf] using h
+    · contradiction
+  | cons x xs ih =>
+    simp only [solveSignList] at out
+    split at out
+    · exact ih _ out
+    · rename_i pivot hp
+      cases h : solveSignList xs (rs.map (clearSign x pivot)) with
+      | none => simp [h] at out
+      | some t =>
+        rw [h] at out
+        change some (pivotList t x pivot) = some ps at out
+        cases out
+        rw [listSigns_pivot]
+        have coeff := @List.find?_some SignEquation (fun r => r.coeff x) _ _ hp
+        exact restore_pivot rs (listSigns t) x pivot coeff (ih _ h)
+
+theorem solveSigns_sound (xs : List Point) (rs : List SignEquation) {s : Signs}
+    (out : solveSigns xs rs = some s) : SatisfiesSigns rs s := by
+  unfold solveSigns at out
+  cases h : solveSignList xs rs with
+  | none => simp [h] at out
+  | some t =>
+    rw [h] at out
+    change some (listSigns t) = some s at out
+    cases out
+    exact solveSignList_sound _ _ h
+
+private theorem solveSignList_complete (xs : List Point) (rs : List SignEquation)
+    {s : Signs} (hs : Supported xs s) (ok : SatisfiesSigns rs s) :
+    (solveSignList xs rs).isSome = true := by
+  induction xs generalizing rs s with
+  | nil =>
+    have eq : s = fun _ => false := funext (fun x => hs x (by simp))
+    subst s
+    have h : rs.all (fun r => !(r.residual (fun _ => false))) = true := by
+      simpa [SatisfiesSigns] using ok
+    simp [solveSignList,h]
+  | cons x xs ih =>
+    simp only [solveSignList]
+    split
+    · rename_i hn
+      have free : ∀ r ∈ rs, r.coeff x = false := by
+        simpa using (List.find?_eq_none.mp hn)
+      apply ih rs (unset_supported hs)
+      cases e : s x
+      · simpa [e] using ok
+      · simpa [e] using (satisfies_toggle _ _ _ free).mpr ok
+    · rename_i p hp
+      have mem := List.mem_of_find?_eq_some hp
+      have coeff := List.find?_some hp
+      have cleared := (satisfies_clear x p rs s (ok p mem)).mpr ok
+      have free : ∀ r ∈ rs.map (clearSign x p), r.coeff x = false := by
+        simpa only [List.forall_mem_map] using fun r (_ : r ∈ rs) => clear_coeff x p r coeff
+      rw [show ∀ (o : Option (List Point)), (o.map (fun t => pivotList t x p)).isSome = o.isSome by intro o; cases o <;> rfl]
+      apply ih _ (unset_supported hs)
+      cases e : s x
+      · simpa [e] using cleared
+      · simpa [e] using (satisfies_toggle _ _ _ free).mpr cleared
+
+private theorem solveSigns_complete (xs : List Point) (rs : List SignEquation)
+    {s : Signs} (hs : Supported xs s) (ok : SatisfiesSigns rs s) :
+    (solveSigns xs rs).isSome = true := by
+  have h := solveSignList_complete xs rs hs ok
+  unfold solveSigns
+  cases e : solveSignList xs rs <;> simp_all
+
+private theorem parity_congr (xs : List Point) {s t : Signs} (h : ∀ x ∈ xs, s x = t x) :
+    parityOf s xs = parityOf t xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [parityOf,h x (by simp),ih (fun y hy => h y (by simp [hy]))]
+
+/-- Listing all occurring coordinates makes elimination complete even for
+assignments initially specified on the whole lattice. -/
+theorem solveSigns_iff (rs : List SignEquation) :
+    (solveSigns (rs.flatMap SignEquation.endpoints) rs).isSome = true ↔
+      ∃ s, SatisfiesSigns rs s := by
+  constructor
+  · intro h
+    cases out : solveSigns (rs.flatMap SignEquation.endpoints) rs with
+    | none => simp [out] at h
+    | some s => exact ⟨s,solveSigns_sound _ _ out⟩
+  · rintro ⟨s,hs⟩
+    let vars := rs.flatMap SignEquation.endpoints
+    let t : Signs := fun x => if x ∈ vars then s x else false
+    apply solveSigns_complete (s := t)
+    · intro x hx; change (if x ∈ vars then s x else false) = false; exact if_neg hx
+    · intro r hr
+      have eq : parityOf t r.endpoints = parityOf s r.endpoints := by
+        apply parity_congr
+        intro x hx
+        have mem : x ∈ vars := List.mem_flatMap.mpr ⟨r,hr,hx⟩
+        simp [t,mem]
+      simpa [SignEquation.residual,eq] using hs r hr
+
+/-- Consequences are finite XOR sums of input equations. -/
+inductive SignConsequence (rs : List SignEquation) : SignEquation → Prop where
+  | input {r} : r ∈ rs → SignConsequence rs r
+  | add {r p} : SignConsequence rs r → SignConsequence rs p → SignConsequence rs (r.add p)
+
+private theorem SignConsequence.valid {rs : List SignEquation} {r : SignEquation}
+    (h : SignConsequence rs r) {s : Signs} (hs : SatisfiesSigns rs s) : r.residual s = false := by
+  induction h with
+  | input mem => exact hs _ mem
+  | add _ _ hr hp => simp [SignEquation.residual_add,hr,hp]
+
+private theorem SignConsequence.vanishes {rs : List SignEquation} {r : SignEquation}
+    (h : SignConsequence rs r) {x : Point} (all : ∀ p ∈ rs, p.coeff x = false) :
+    r.coeff x = false := by
+  induction h with
+  | input mem => exact all _ mem
+  | add _ _ hr hp => simp [SignEquation.coeff_add,hr,hp]
+
+private theorem SignConsequence.substitute {rs ts : List SignEquation} {r : SignEquation}
+    (h : SignConsequence ts r) (inc : ∀ p ∈ ts, SignConsequence rs p) : SignConsequence rs r := by
+  induction h with
+  | input mem => exact inc _ mem
+  | add _ _ hr hp => exact .add hr hp
+
+private theorem parity_false (ps : List Point) : parityOf (fun _ => false) ps = false := by
+  induction ps <;> simp_all [parityOf]
+
+private theorem elimination_obstruction (xs : List Point) (rs : List SignEquation)
+    (bad : solveSignList xs rs = none) :
+    ∃ r, SignConsequence rs r ∧ r.rhs = true ∧ ∀ x ∈ xs, r.coeff x = false := by
+  induction xs generalizing rs with
+  | nil =>
+    simp only [solveSignList] at bad
+    split at bad
+    · contradiction
+    · rename_i fail
+      have ex : ∃ r ∈ rs, r.rhs = true := by
+        simpa [List.all_eq_true,SignEquation.residual,parity_false] using fail
+      obtain ⟨r,hr,odd⟩ := ex
+      exact ⟨r,.input hr,odd,by simp⟩
+  | cons x xs ih =>
+    simp only [solveSignList] at bad
+    split at bad
+    · rename_i no
+      obtain ⟨r,cr,odd,zr⟩ := ih rs bad
+      refine ⟨r,cr,odd,?_⟩
+      intro y hy
+      rcases List.mem_cons.mp hy with rfl|mem
+      · apply cr.vanishes; simpa using List.find?_eq_none.mp no
+      · exact zr _ mem
+    · rename_i p hp
+      let cs := rs.map (clearSign x p)
+      have hn : solveSignList xs cs = none := by
+        cases he : solveSignList xs cs with
+        | none => rfl
+        | some s =>
+          change (solveSignList xs cs).map _ = none at bad
+          simp [he] at bad
+      obtain ⟨r,cr,odd,zr⟩ := ih cs hn
+      have inRs : SignConsequence rs r := by
+        apply cr.substitute
+        intro q hq
+        obtain ⟨q',mem,rfl⟩ := List.mem_map.mp hq
+        unfold clearSign
+        split
+        · exact .add (.input mem) (.input (List.mem_of_find?_eq_some hp))
+        · exact .input mem
+      refine ⟨r,inRs,odd,?_⟩
+      intro y hy
+      rcases List.mem_cons.mp hy with rfl|mem
+      · apply cr.vanishes
+        intro q hq
+        obtain ⟨q',_,rfl⟩ := List.mem_map.mp hq
+        exact clear_coeff _ _ _ (@List.find?_some SignEquation (fun e => e.coeff y) _ _ hp)
+      · exact zr _ mem
+
+/-- An odd sum of right-hand sides whose endpoint coefficients all cancel. -/
+def SignObstruction (rs : List SignEquation) : Prop :=
+  ∃ r, SignConsequence rs r ∧ r.rhs = true ∧ ∀ x, r.coeff x = false
+
+private theorem residual_of_vanishing (r : SignEquation) (ps : List Point)
+    (z : ∀ x, r.coeff x = false) : r.residual (listSigns ps) = r.rhs := by
+  induction ps with
+  | nil =>
+    change (parityOf (fun _ => false) r.endpoints != r.rhs) = r.rhs
+    rw [parity_false]; cases r.rhs <;> rfl
+  | cons p ps ih =>
+    have eq : listSigns (p :: ps) = toggleSign (listSigns ps) p := by
+      funext y
+      change ((p == y) != listSigns ps y) = (listSigns ps y != (y == p))
+      rw [show (p == y) = (y == p) by exact BEq.comm]
+      cases y == p <;> cases listSigns ps y <;> rfl
+    simp [eq,SignEquation.residual_toggle,z,ih]
+
+/-- The signs exist exactly when no sum of equations gives 0 = 1. -/
+theorem solveSigns_iff_no_obstruction (rs : List SignEquation) :
+    (solveSigns (rs.flatMap SignEquation.endpoints) rs).isSome = true ↔ ¬SignObstruction rs := by
+  let xs := rs.flatMap SignEquation.endpoints
+  change ((solveSignList xs rs).map listSigns).isSome = true ↔ _
+  cases e : solveSignList xs rs with
+  | some ps =>
+    constructor
+    · rintro _ ⟨r,cr,odd,z⟩
+      have h := cr.valid (solveSignList_sound xs rs e)
+      rw [residual_of_vanishing _ _ z,odd] at h
+      contradiction
+    · intro _; rfl
+  | none =>
+    constructor
+    · intro h; contradiction
+    intro no; exfalso; apply no
+    obtain ⟨r,cr,odd,z⟩ := elimination_obstruction xs rs e
+    refine ⟨r,cr,odd,?_⟩
+    intro x
+    by_cases mem : x ∈ xs
+    · exact z _ mem
+    · apply cr.vanishes
+      intro p hp
+      unfold SignEquation.coeff
+      rw [parity_congr (t := fun _ => false) p.endpoints (by
+        intro y hy
+        have ne : y ≠ x := by rintro rfl; exact mem (List.mem_flatMap.mpr ⟨p,hp,hy⟩)
+        simp [ne])]
+      exact parity_false _
+
+/-- Unsigned witnesses select two contacts per ordinary group pair and one
+contact per group with the exceptional color. -/
+structure UnsignedDesign (m : Nat) (b : Board) where
+  crossings : ∀ i j : Fin m, i < j → Bool → Contact b (i.val+1) (j.val+1)
+  stars : ∀ i : Fin m, Contact b (i.val+1) (m+1)
+
+namespace UnsignedDesign
+
+def equation {m : Nat} {b : Board} (u : UnsignedDesign m b) (i j : Fin m) (h : i < j) :
+    SignEquation :=
+  let e := u.crossings i j h false
+  let f := u.crossings i j h true
+  ⟨[e.start,e.stop,f.start,f.stop],true⟩
+
+def equations {m : Nat} {b : Board} (u : UnsignedDesign m b) : List SignEquation :=
+  (List.finRange m).flatMap fun i => (List.finRange m).flatMap fun j =>
+    if h : i < j then [u.equation i j h] else []
+
+def findSigns {m : Nat} {b : Board} (u : UnsignedDesign m b) : Option Signs :=
+  solveSigns (u.equations.flatMap SignEquation.endpoints) u.equations
+
+private theorem mem_equations {m : Nat} {b : Board} (u : UnsignedDesign m b)
+    (i j : Fin m) (h : i < j) : u.equation i j h ∈ u.equations := by
+  apply List.mem_flatMap.mpr
+  have mem (z : Fin m) : z ∈ List.finRange m := List.mem_iff_getElem.mpr
+    ⟨z.val,by rw [List.length_finRange]; exact z.isLt,by simp⟩
+  refine ⟨i,mem i, List.mem_flatMap.mpr ⟨j,mem j,?_⟩⟩
+  simp [h]
+
+/-- A successful elimination colors the unsigned grid itself. -/
+theorem halfDesign {m : Nat} {b : Board} (u : UnsignedDesign m b) {s : Signs}
+    (out : u.findSigns = some s) : HalfDesign m (signedBoard m b s) := by
+  apply halfDesign_of_contact_parities s u.crossings u.stars
+  intro i j lt
+  let e := u.crossings i j lt false
+  let f := u.crossings i j lt true
+  have h := solveSigns_sound _ _ out _ (u.mem_equations i j lt)
+  change (parityOf s [e.start,e.stop,f.start,f.stop] != true) = false at h
+  change ((s e.start != s e.stop) != (s f.start != s f.stop)) = true
+  cases h₁ : s e.start <;> cases h₂ : s e.stop <;> cases h₃ : s f.start <;>
+    cases h₄ : s f.stop <;> simp_all [parityOf]
+
+theorem findSigns_iff {m : Nat} {b : Board} (u : UnsignedDesign m b) :
+    u.findSigns.isSome = true ↔ ∃ s, SatisfiesSigns u.equations s :=
+  solveSigns_iff _
+
+theorem exists_halfDesign_of_no_obstruction {m : Nat} {b : Board} (u : UnsignedDesign m b)
+    (h : ¬ SignObstruction u.equations) : ∃ s, HalfDesign m (signedBoard m b s) := by
+  have ok : u.findSigns.isSome = true := (solveSigns_iff_no_obstruction _).mpr h
+  exact ⟨u.findSigns.get ok,u.halfDesign (Option.some_get ok).symm⟩
+
+end UnsignedDesign
+
+namespace UnsignedDesign
+
+/-- Only actual occupied side contacts survive; truncated coordinates at a
+border cannot introduce extra contacts. -/
+private def contacts (b : Board) (a d : Nat) : List (Contact b a d) :=
+  (sites b).flatMap fun p =>
+    if ha : entry b p = some a then
+      [(p.1+1,p.2),(p.1-1,p.2),(p.1,p.2+1),(p.1,p.2-1)].filterMap fun q =>
+        if hd : entry b q = some d then
+          if adj : adjacent p q = true then some ⟨p,q,ha,hd,adj⟩ else none
+        else none
+    else []
+
+/-- Use the first two contacts for each ordinary pair and the first contact
+with the singleton. Other choices can be supplied directly as an UnsignedDesign. -/
+def HasContacts (m : Nat) (b : Board) : Prop :=
+  (∀ i j : Fin m, i < j → ∀ t : Bool,
+    ((contacts b (i.val+1) (j.val+1))[if t then 1 else 0]?).isSome = true) ∧
+  (∀ i : Fin m, ((contacts b (i.val+1) (m+1))[0]?).isSome = true)
+
+instance (m : Nat) (b : Board) : Decidable (HasContacts m b) := by
+  unfold HasContacts; infer_instance
+
+def fromBoard {m : Nat} {b : Board} (h : HasContacts m b) : UnsignedDesign m b where
+  crossings i j lt t :=
+    ((contacts b (i.val+1) (j.val+1))[if t then 1 else 0]?).get (h.1 i j lt t)
+  stars i := ((contacts b (i.val+1) (m+1))[0]?).get (h.2 i)
+
+end UnsignedDesign
+
+/-- If the only possibly missing pair is {a,d}, placing d in a blank
+next to a produces a connected complete board with exactly one more cell. -/
+theorem finish_one_pair {n a d : Nat} {b : Board} {p q : Point}
+    (bounds : ∀ r ∈ b, ∀ c ∈ r, c ≤ n) (conn : Connected b)
+    (empty : entry b p = some 0) (neighbor : entry b q = some a) (adj : adjacent p q = true)
+    (ha : 0 < a) (hd : 0 < d) (limit : d ≤ n)
+    (covers : ∀ z ∈ required n, z ∈ edges b ∨ z = (min a d,max a d)) :
+    Solves n (fillAt b p d) ∧ area (fillAt b p d) = area b + 1 := by
+  rcases p with ⟨x,y⟩
+  obtain ⟨keep,sz,perm⟩ := fill_data_from b x y 0 d empty hd
+  have hs : (sites (fillAt b (x,y) d)).Perm ((x,y)::sites b) := by
+    simpa [sites,sitesFrom,rowSitesFrom] using perm
+  have ne : (x,y) ≠ q := by rintro rfl; rw [empty] at neighbor; simp at neighbor; omega
+  have seen : entry (fillAt b (x,y) d) q = some a := by rw [entry_fill empty,if_neg ne,neighbor]
+  have fresh : entry (fillAt b (x,y) d) (x,y) = some d := by simp [entry_fill empty]
+  refine ⟨⟨bounds_at.mpr ?_,connected_plus_site conn hs (site_of_entry neighbor ha) adj,?_⟩,sz⟩
+  · intro s c he
+    rw [entry_fill empty] at he
+    split at he
+    · simpa [Option.some.inj he] using limit
+    · exact bounds_at.mp bounds s c he
+  · intro z hz
+    rcases covers z hz with old | rfl
+    · exact keep.retains old
+    · apply contact_of_adjacent_entries fresh seen adj
+      simp [edge,Nat.ne_of_gt ha,Nat.ne_of_gt hd,Nat.min_comm d a,Nat.max_comm d a]
+
+/-- A core one cell below the lower bound suffices if its only missing pair
+can be supplied at a specified empty neighbor. -/
+theorem minimum_of_one_missing_pair (k : Nat) {a d : Nat} {b : Board} {p q : Point}
+    (bounds : ∀ r ∈ b, ∀ c ∈ r, c ≤ 4*k+3) (conn : Connected b)
+    (empty : entry b p = some 0) (neighbor : entry b q = some a) (adj : adjacent p q = true)
+    (ha : 0 < a) (hd : 0 < d) (limit : d ≤ 4*k+3)
+    (covers : ∀ z ∈ required (4*k+3), z ∈ edges b ∨ z = (min a d,max a d))
+    (size : area b + 1 = target k) : IsMinimum (4*k+3) (target k) := by
+  obtain ⟨sol,area_eq⟩ := finish_one_pair bounds conn empty neighbor adj ha hd limit covers
+  exact ⟨⟨fillAt b p d,sol,area_eq.trans size⟩,lower_bound k⟩
+
+private def distance (o p : Point) := (p.1-o.1)+(o.1-p.1)+(p.2-o.2)+(o.2-p.2)
+
+private def insertNear (o p : Point) : List Point → List Point
+  | [] => [p]
+  | q :: qs => if distance o p ≤ distance o q then p :: q :: qs else q :: insertNear o p qs
+
+private theorem insertNear_perm (o p : Point) (ps : List Point) :
+    (insertNear o p ps).Perm (p :: ps) := by
+  induction ps with
+  | nil => exact .refl _
+  | cons q qs ih =>
+    simp only [insertNear]; split
+    · exact .refl _
+    · exact (ih.cons q).trans (.swap p q qs)
+
+private def traversal (b : Board) (ox oy : Nat) :=
+  (sites b).foldr (insertNear (ox,oy)) []
+
+private theorem traversal_perm (ps : List Point) (o : Point) :
+    (ps.foldr (insertNear o) []).Perm ps := by
+  induction ps with
+  | nil => exact .refl _
+  | cons p _ ih => exact (insertNear_perm o p _).trans (ih.cons p)
+
+private def connectedCheck (b : Board) (ox oy : Nat) : Bool :=
+  match traversal b ox oy with
+  | [] => false
+  | root :: rest => attaches [root] rest
+
+private theorem connected_of_check {b : Board} {ox oy : Nat}
+    (h : connectedCheck b ox oy = true) : Connected b := by
+  have perm : (traversal b ox oy).Perm (sites b) := traversal_perm _ _
+  unfold connectedCheck at h
+  cases e : traversal b ox oy with
+  | nil => simp [e] at h
+  | cons root rest =>
+    exact ⟨root, rest, e ▸ perm, by simpa [e] using h⟩
+
+private def coverageCheck (n : Nat) (b : Board) : Bool :=
+  let es := edges b
+  (required n).all fun p => es.contains p
+
+private theorem covered_of_check {n : Nat} {b : Board}
+    (h : coverageCheck n b = true) : ∀ p ∈ required n, p ∈ edges b := by
+  unfold coverageCheck at h
+  intro p hp
+  simpa using (List.all_eq_true.mp h p hp)
+
+set_option maxRecDepth 30000
+set_option maxHeartbeats 4000000
+
+def board3 : Board := [
+  [1, 2],
+  [3, 3]]
+
+theorem a3 : IsMinimum 3 4 := by
+  refine ⟨⟨board3, ⟨by decide, connected_of_check (ox := 0) (oy := 0) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩, lower_bound 0⟩
+
+def board7 : Board := [
+  [2, 1, 6, 1],
+  [3, 7, 2, 4],
+  [4, 6, 5, 7],
+  [5, 3, 1, 0]]
+
+theorem a7 : IsMinimum 7 15 := by
+  refine ⟨⟨board7, ⟨by decide, connected_of_check (ox := 0) (oy := 0) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩, lower_bound 1⟩
+
+/-- Ryan Lee's 11-color witness in the OEIS entry (2019). -/
+def board11 : Board := [
+  [9, 11, 2, 5, 8, 0],
+  [1, 5, 10, 9, 2, 1],
+  [4, 6, 11, 8, 7, 3],
+  [3, 9, 7, 10, 6, 2],
+  [11, 4, 5, 3, 8, 4],
+  [1, 10, 0, 6, 1, 7]]
+
+theorem a11 : IsMinimum 11 34 := by
+  refine ⟨⟨board11, ⟨by decide, connected_of_check (ox := 0) (oy := 0) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩, lower_bound 2⟩
+
+def board15 : Board := [
+  [13, 9, 12, 3, 4, 11, 10, 14],
+  [11, 8, 6, 9, 10, 5, 7, 12],
+  [9, 5, 14, 1, 2, 13, 6, 10],
+  [15, 4, 7, 11, 12, 8, 3, 15],
+  [7, 9, 2, 6, 5, 1, 10, 8],
+  [3, 14, 11, 15, 15, 12, 13, 4],
+  [5, 2, 3, 13, 14, 4, 1, 6],
+  [0, 0, 1, 7, 8, 2, 15, 0]]
+
+theorem a15 : IsMinimum 15 61 := by
+  refine ⟨⟨board15, ⟨by decide, connected_of_check (ox := 0) (oy := 0) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩, lower_bound 3⟩
+
+def board19 : Board := [
+  [0, 13, 16, 6, 18, 17, 5, 15, 14, 0],
+  [0, 12, 7, 11, 15, 16, 12, 8, 11, 0],
+  [19, 1, 5, 16, 4, 3, 15, 6, 2, 19],
+  [17, 14, 9, 18, 5, 6, 17, 10, 13, 18],
+  [1, 18, 8, 3, 14, 13, 4, 7, 17, 2],
+  [6, 12, 17, 9, 2, 1, 10, 18, 11, 5],
+  [7, 2, 3, 13, 8, 7, 14, 4, 1, 8],
+  [9, 15, 10, 5, 19, 19, 6, 9, 16, 10],
+  [11, 13, 19, 3, 12, 11, 4, 19, 14, 12],
+  [3, 7, 15, 1, 9, 10, 2, 16, 8, 4]]
+
+theorem a19 : IsMinimum 19 96 := by
+  refine ⟨⟨board19, ⟨by decide, connected_of_check (ox := 1) (oy := 0) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩, lower_bound 4⟩
+
+def half23 : Board := [
+  [3, 21, 10, 7, 1, 17, 12, 15, 6, 20, 14, 23],
+  [7, 17, 22, 12, 5, 15, 19, 22, 23, 15, 8, 12],
+  [20, 10, 11, 2, 20, 9, 2, 3, 19, 7, 5, 18],
+  [17, 23, 4, 5, 22, 1, 15, 14, 17, 4, 10, 6],
+  [9, 7, 2, 14, 7, 18, 4, 9, 16, 12, 14, 22],
+  [0, 0, 0, 1, 21, 14, 19, 11, 14, 6, 4, 16]]
+
+def board23 : Board :=
+  (doubled (swapMate 23) half23).modify 11 (fun r => r.set 2 23)
+
+theorem missing23 : missingAfterReflection 23 (swapMate 23) half23 = [(1, 23), (2, 23)] := by decide
+
+theorem a23 : IsMinimum 23 139 := by
+  refine ⟨⟨board23, ?_, by decide⟩, lower_bound 5⟩
+  apply (solves_by_reflection 23 (swapMate 23) (swapMate_zero 23) half23 board23
+    (by decide) (by decide) (connected_of_check (ox := 3) (oy := 0) (by decide))).mpr
+  rw [missing23]
+  intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl <;> decide
+
+def half27 : Board := [
+  [2, 17, 5, 11, 26, 19, 21, 27, 9, 3, 7, 15, 14, 24],
+  [24, 25, 13, 2, 15, 12, 2, 4, 14, 17, 27, 24, 22, 12],
+  [5, 2, 19, 8, 22, 17, 7, 22, 25, 10, 15, 8, 5, 16],
+  [20, 23, 5, 10, 19, 16, 14, 23, 3, 24, 17, 11, 4, 20],
+  [8, 17, 9, 2, 14, 3, 10, 12, 5, 7, 26, 22, 16, 2],
+  [3, 20, 24, 26, 5, 18, 20, 27, 25, 11, 3, 2, 6, 27],
+  [0, 26, 16, 10, 21, 14, 12, 13, 7, 10, 22, 18, 0, 0]]
+
+theorem design27 : HalfDesign 13 half27 := by unfold HalfDesign; decide
+
+def board27 : Board :=
+  doubled (swapMate 27) half27
+
+theorem missing27 : missingAfterReflection 27 (swapMate 27) half27 = [] := by decide
+
+theorem a27 : IsMinimum 27 190 := by
+  refine ⟨⟨board27, ?_, by decide⟩, lower_bound 6⟩
+  apply (solves_by_reflection 27 (swapMate 27) (swapMate_zero 27) half27 board27
+    (by decide) (by decide) (connected_of_check (ox := 1) (oy := 0) (by decide))).mpr
+  rw [missing27]
+  exact List.nil_subset _
+
+/-- The last, empty row is padding for the final cell. The other rows
+encode a 9 by 14 half-board with two empty corner cells. -/
+def half31 : Board := [
+  [27, 26, 11, 14, 3, 8, 15, 21, 20, 24, 9, 5, 29, 18],
+  [22, 5, 23, 21, 30, 11, 2, 12, 18, 7, 28, 10, 26, 22],
+  [14, 4, 30, 24, 19, 21, 7, 10, 15, 22, 6, 17, 14, 10],
+  [6, 12, 5, 8, 6, 27, 29, 11, 24, 2, 23, 28, 2, 18],
+  [4, 31, 25, 4, 18, 11, 15, 7, 26, 21, 18, 1, 4, 26],
+  [23, 9, 29, 21, 3, 19, 9, 30, 1, 10, 8, 31, 28, 16],
+  [27, 4, 16, 31, 23, 14, 20, 27, 19, 2, 13, 30, 18, 24],
+  [12, 15, 6, 13, 26, 28, 15, 14, 12, 26, 17, 20, 16, 14],
+  [0, 0, 1, 7, 19, 8, 26, 9, 3, 20, 31, 6, 2, 30],
+  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+
+def unsigned31 : Board := half31.map (List.map fun c => if c = 0 then 0 else (c+1)/2)
+
+theorem contacts31 : UnsignedDesign.HasContacts 15 unsigned31 := by decide
+
+def unsignedDesign31 := UnsignedDesign.fromBoard contacts31
+
+private theorem all_equations {rs : List SignEquation} {s : Signs}
+    (test : rs.all (fun r => !(r.residual s)) = true) : SatisfiesSigns rs s := by
+  simpa [SatisfiesSigns] using test
+
+theorem signable31 : unsignedDesign31.findSigns.isSome = true := by
+  apply unsignedDesign31.findSigns_iff.mpr
+  refine ⟨fun p => ((entry half31 p).getD 0) % 2 == 0, all_equations ?_⟩
+  decide
+
+theorem generated31_design :
+    HalfDesign 15 (signedBoard 15 unsigned31 (unsignedDesign31.findSigns.get signable31)) :=
+  unsignedDesign31.halfDesign (Option.some_get signable31).symm
+
+theorem design31 : HalfDesign 15 half31 := by unfold HalfDesign; decide
+
+private theorem seam31 : ∀ i : Fin 15, matePair i.val ∈ seamEdges (swapMate 31) half31 ∨
+    matePair i.val ∈ [(1,2)] := by decide
+
+def core31 := doubled (swapMate 31) half31
+
+theorem missing31 : missingAfterReflection 31 (swapMate 31) half31 = [(1,2)] := by decide
+
+def board31 := fillAt core31 (2,0) 1
+
+theorem witness31 : Solves 31 board31 ∧ area board31 = 249 := by
+  have covered : ∀ z ∈ required 31, z ∈ edges core31 ∨ z = (1,2) := by
+    intro z hz
+    simpa [core31] using design31.covers [(1,2)] seam31 z hz
+  have step := finish_one_pair (n := 31) (a := 2) (d := 1) (b := core31) (p := (2,0)) (q := (2,1))
+    (by decide) (connected_of_check (ox := 7) (oy := 10) (by decide))
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) covered
+  have size : area core31 = 248 := by decide
+  exact ⟨step.1, by change area (fillAt core31 (2,0) 1) = 249; rw [step.2,size]⟩
+
+theorem board31_edges : (edges board31).length = 465 ∧ (edges board31).Nodup := by
+  have perm := edges_perm_required witness31.1 (by decide)
+  exact ⟨by decide,perm.symm.nodup (required_nodup 31)⟩
+
+theorem a31 : IsMinimum 31 249 := ⟨⟨board31,witness31⟩,lower_bound 7⟩
+
+theorem a31_value : a 31 = 249 := (minimum_iff_value (by decide)).mp a31
+
+theorem verified_range (k : Nat) (hk : k ≤ 7) : IsMinimum (4*k+3) (target k) := by
+  have h : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact a3
+  · exact a7
+  · exact a11
+  · exact a15
+  · exact a19
+  · exact a23
+  · exact a27
+  · exact a31
+
+def half31_250 : Board := [
+  [31, 26, 23, 6, 7, 22, 13, 4, 10, 18, 11, 30, 27, 16, 20, 2],
+  [2, 29, 27, 9, 26, 12, 25, 20, 8, 14, 17, 20, 24, 10, 14, 4],
+  [21, 31, 8, 29, 20, 9, 21, 6, 3, 5, 30, 12, 13, 1, 12, 31],
+  [23, 13, 16, 24, 21, 28, 4, 19, 12, 16, 18, 21, 15, 26, 2, 6],
+  [31, 10, 17, 7, 3, 11, 16, 2, 23, 29, 3, 26, 5, 18, 22, 28],
+  [17, 2, 5, 12, 24, 9, 19, 24, 17, 1, 16, 30, 13, 27, 20, 31],
+  [0, 7, 21, 10, 15, 8, 17, 26, 27, 4, 26, 6, 8, 2, 28, 16],
+  [0, 20, 13, 29, 22, 30, 3, 10, 6, 24, 8, 12, 28, 13, 26, 0]]
+
+def board31_250 : Board :=
+  doubled (swapMate 31) half31_250
+
+theorem missing31_250 : missingAfterReflection 31 (swapMate 31) half31_250 = [] := by decide
+
+theorem witness31_250 : Solves 31 board31_250 ∧ area board31_250 = 250 := by
+  refine ⟨?_, by decide⟩
+  apply (solves_by_reflection 31 (swapMate 31) (swapMate_zero 31) half31_250 board31_250
+    (by decide) (by decide) (connected_of_check (ox := 1) (oy := 0) (by decide))).mpr
+  rw [missing31_250]
+  exact List.nil_subset _
+
+theorem a31_cases : IsMinimum 31 249 ∨ IsMinimum 31 250 := by
+  by_cases h : ∃ b, Solves 31 b ∧ area b = 249
+  · exact Or.inl ⟨h, lower_bound 7⟩
+  · right
+    refine ⟨⟨board31_250, witness31_250⟩, ?_⟩
+    intro b hb
+    have lo : 249 ≤ area b := lower_bound 7 b hb
+    have ne : area b ≠ 249 := fun he => h ⟨b, hb, he⟩
+    omega
+
+/-- A complete 35-color board with 318 cells. -/
+def board35 : Board := [
+  [0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 29, 0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 35, 11, 27, 17, 14, 33, 7, 21, 22, 8, 34, 13, 18, 28, 12, 35, 0, 0],
+  [0, 0, 13, 29, 24, 4, 22, 13, 6, 12, 11, 5, 14, 21, 3, 23, 30, 14, 0, 0],
+  [0, 31, 3, 5, 21, 29, 20, 17, 34, 24, 23, 33, 18, 19, 30, 22, 6, 4, 32, 0],
+  [0, 30, 1, 23, 27, 25, 21, 1, 35, 19, 20, 35, 2, 22, 26, 28, 24, 2, 29, 0],
+  [0, 33, 29, 17, 15, 3, 33, 24, 16, 29, 30, 15, 23, 34, 4, 16, 18, 30, 34, 0],
+  [0, 20, 7, 28, 14, 19, 17, 22, 9, 27, 28, 10, 21, 18, 20, 13, 27, 8, 19, 0],
+  [0, 16, 17, 9, 11, 28, 25, 10, 31, 33, 34, 32, 9, 26, 27, 12, 10, 18, 15, 0],
+  [0, 23, 12, 1, 19, 4, 33, 16, 6, 2, 1, 5, 15, 34, 3, 20, 2, 11, 24, 0],
+  [0, 6, 3, 28, 33, 12, 9, 34, 21, 16, 15, 22, 33, 10, 11, 34, 27, 4, 5, 0],
+  [0, 28, 8, 21, 32, 15, 13, 5, 26, 3, 4, 25, 6, 14, 16, 31, 22, 7, 27, 0],
+  [0, 20, 15, 2, 12, 7, 24, 25, 16, 32, 31, 15, 26, 23, 8, 11, 1, 16, 19, 0],
+  [0, 6, 11, 7, 34, 25, 20, 32, 27, 6, 5, 28, 31, 19, 26, 33, 8, 12, 5, 0],
+  [0, 10, 20, 5, 2, 14, 8, 13, 30, 35, 35, 29, 14, 7, 13, 1, 6, 19, 9, 0],
+  [0, 1, 26, 10, 19, 32, 2, 28, 32, 17, 18, 31, 27, 1, 31, 20, 9, 25, 2, 0],
+  [0, 18, 32, 23, 13, 11, 26, 35, 7, 26, 25, 8, 35, 25, 12, 14, 24, 31, 17, 0],
+  [0, 12, 22, 35, 4, 30, 24, 32, 1, 14, 13, 2, 31, 23, 29, 3, 35, 21, 11, 0],
+  [0, 26, 29, 9, 18, 5, 17, 8, 4, 9, 10, 3, 7, 18, 6, 17, 10, 30, 25, 0],
+  [0, 0, 0, 3, 22, 16, 30, 9, 23, 7, 8, 24, 10, 29, 15, 21, 4, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+
+theorem witness35 : Solves 35 board35 ∧ area board35 = 318 := by
+  exact ⟨⟨by decide, connected_of_check (ox := 2) (oy := 1) (by decide),
+    covered_of_check (by decide)⟩, by decide⟩
+
+theorem a35_bounds : 316 ≤ a 35 ∧ a 35 ≤ 318 := by
+  obtain ⟨b,hb,sz⟩ := (minimum_a (n := 35) (by decide)).1
+  exact ⟨sz ▸ lower_bound 8 b hb, witness35.2 ▸ (minimum_a (by decide)).2 board35 witness35.1⟩
+
+theorem verified_values (k : Nat) (hk : k ≤ 7) : a (4*k+3) = target k :=
+  (minimum_iff_value (by omega)).mp (verified_range k hk)
+
+theorem a23_value : a 23 = 139 := (minimum_iff_value (by decide)).mp a23
+
+theorem a27_value : a 27 = 190 := (minimum_iff_value (by decide)).mp a27
+
+theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
+  a31_cases.imp (minimum_iff_value (by decide)).mp (minimum_iff_value (by decide)).mp
+
+#print axioms lower_bound
+#print axioms multiplicities_at_target
+#print axioms cornerBoard_counts
+#print axioms UnsignedDesign.exists_halfDesign_of_no_obstruction
+#print axioms UnsignedDesign.halfDesign
+#print axioms UnsignedDesign.findSigns_iff
+#print axioms halfDesign_of_contact_parities
+#print axioms HalfDesign.covers
+#print axioms solves_by_reflection
+#print axioms verified_range
+#print axioms finish_one_pair
+#print axioms a35_bounds
+#print axioms generated31_design
+#print axioms a31_value
+#print axioms a31_values
+end A278299
