@@ -86,9 +86,9 @@ def target (k : Nat) := 4*(k*k) + 7*k + 4
 /-- The statement under investigation. -/
 def Conjecture : Prop := ∀ k, IsMinimum (4*k+3) (target k)
 
-private theorem perm_append_excess {xs ys : List Pair} (nd : xs.Nodup)
+private theorem perm_append_excess {α : Type} [DecidableEq α] {xs ys : List α} (nd : xs.Nodup)
     (inc : ∀ p ∈ xs, p ∈ ys) : ∃ extra, (xs ++ extra).Perm ys := by
-  letI : BEq Pair := instBEqOfDecidableEq
+  letI : BEq α := instBEqOfDecidableEq
   induction xs generalizing ys with
   | nil => exact ⟨ys,.refl _⟩
   | cons p ps ih =>
@@ -100,7 +100,7 @@ private theorem perm_append_excess {xs ys : List Pair} (nd : xs.Nodup)
       exact (List.mem_erase_of_ne ne).mpr (inc q (by simp [h])))
     exact ⟨extra,List.cons_perm_iff_perm_erase.mpr ⟨mem,rest⟩⟩
 
-private theorem subset_length {xs ys : List Pair} (uniq : xs.Nodup)
+private theorem subset_length {α : Type} [DecidableEq α] {xs ys : List α} (uniq : xs.Nodup)
     (inc : ∀ p ∈ xs, p ∈ ys) : xs.length ≤ ys.length := by
   obtain ⟨extra,perm⟩ := perm_append_excess uniq inc
   have len := perm.length_eq
@@ -1579,6 +1579,605 @@ theorem contact_of_adjacent_entries {b : Board} {p q : Point} {a d : Nat}
   · subst u; exact fun _ h => List.mem_append_left _ (right_edge ha hd h)
   · subst x; rw [edge_comm]; exact fun _ h => List.mem_append_left _ (right_edge hd ha h)
 
+/-- The two permutations give the row and column offsets in a cyclic coloring. -/
+private def stripeRowOffset (k y : Nat) := if y%2 = 0 then y else 2*k+2-y
+private def stripeZigzag (k x : Nat) := if x%2 = 0 then x/2 else k-x/2
+private def stripeHalf (k x : Nat) := k-stripeZigzag k (k-x)
+private def stripeColumnIndex (k x : Nat) :=
+  if x ≤ k then stripeHalf k x else k+1+stripeHalf k (2*k+1-x)
+
+private def stripeLabel (k y x : Nat) :=
+  (stripeRowOffset k y + 2*stripeColumnIndex k x) % (4*k+3) + 1
+
+private def stripeWidth (k y : Nat) := if y = 2*k+1 then k+2 else 2*k+2
+
+/-- A square of side 2k+2 with k cells removed from the last row.
+Rows and columns are read in reverse order in the offset formulas. -/
+def cyclicBoard (k : Nat) : Board :=
+  (List.range (2*k+2)).map fun y =>
+    (List.range (stripeWidth k y)).map fun x => stripeLabel k (2*k+1-y) (2*k+1-x)
+
+private def stripePoint (k y x : Nat) : Point := (2*k+1-x,2*k+1-y)
+
+private theorem stripe_entry (k y x : Nat) (hy : y < 2*k+2) (hx : x < 2*k+2)
+    (used : 0 < y ∨ k ≤ x) :
+    entry (cyclicBoard k) (stripePoint k y x) = some (stripeLabel k y x) := by
+  have ry : 2*k+1-y < 2*k+2 := by omega
+  have rx : 2*k+1-x < stripeWidth k (2*k+1-y) := by unfold stripeWidth; split <;> omega
+  simp [entry,cyclicBoard,stripePoint,List.getElem?_map,List.getElem?_eq_getElem,ry,rx,
+    show 2*k+1-(2*k+1-y) = y by omega,show 2*k+1-(2*k+1-x) = x by omega]
+
+private theorem stripe_row_inv (k u : Nat) (h : u < 2*k+2) :
+    ∃ y, y < 2*k+2 ∧ stripeRowOffset k y = u ∧ (y = 0 ↔ u = 0) := by
+  by_cases p : u%2 = 0
+  · exact ⟨u,h,by simp [stripeRowOffset,p],Iff.rfl⟩
+  · refine ⟨2*k+2-u,by omega,?_,by omega⟩
+    unfold stripeRowOffset
+    split <;> omega
+
+private theorem stripe_zigzag_inv (k v : Nat) (h : v ≤ k) :
+    ∃ x, x ≤ k ∧ stripeZigzag k x = v := by
+  by_cases low : 2*v ≤ k
+  · exact ⟨2*v,low,by simp [stripeZigzag]⟩
+  · refine ⟨2*(k-v)+1,by omega,?_⟩
+    unfold stripeZigzag
+    split <;> omega
+
+private theorem stripe_half_inv (k v : Nat) (h : v ≤ k) :
+    ∃ x, x ≤ k ∧ stripeHalf k x = v := by
+  obtain ⟨j,hj,eq⟩ := stripe_zigzag_inv k (k-v) (by omega)
+  refine ⟨k-j,by omega,?_⟩
+  rw [stripeHalf,show k-(k-j) = j by omega,eq]
+  omega
+
+private theorem stripe_col_inv (k v : Nat) (h : v < 2*k+2) :
+    ∃ x, x < 2*k+2 ∧ stripeColumnIndex k x = v := by
+  by_cases low : v ≤ k
+  · obtain ⟨x,hx,hv⟩ := stripe_half_inv k v low
+    exact ⟨x,by omega,by simp [stripeColumnIndex,hx,hv]⟩
+  · obtain ⟨x,hx,hv⟩ := stripe_half_inv k (v-(k+1)) (by omega)
+    refine ⟨2*k+1-x,by omega,?_⟩
+    rw [stripeColumnIndex,if_neg (by omega),show 2*k+1-(2*k+1-x) = x by omega,hv]
+    omega
+
+private theorem stripe_zigzag_edge (k t : Nat) (lo : 0 < t) (hi : t ≤ k) :
+    ∃ i j v, i ≤ k ∧ j ≤ k ∧ (i+1 = j ∨ j+1 = i) ∧
+      stripeZigzag k i = v ∧ stripeZigzag k j = v+t := by
+  let h := k-t
+  by_cases even : h%2 = 0
+  · refine ⟨h,h+1,h/2,by dsimp [h]; omega,by dsimp [h]; omega,Or.inl rfl,?_,?_⟩
+    · simp [stripeZigzag,even]
+    · have odd : (h+1)%2 ≠ 0 := by omega
+      simp only [stripeZigzag,if_neg odd]
+      dsimp [h] at *; omega
+  · refine ⟨h+1,h,(h+1)/2,by dsimp [h]; omega,by dsimp [h]; omega,Or.inr rfl,?_,?_⟩
+    · simp [stripeZigzag,show (h+1)%2 = 0 by omega]
+    · simp only [stripeZigzag,if_neg even]
+      dsimp [h] at *; omega
+
+private theorem stripe_horizontal_indices (k t : Nat) (lo : 0 < t) (hi : t ≤ k) :
+    ∃ i j v, i ≤ k ∧ j ≤ k ∧ (i+1 = j ∨ j+1 = i) ∧
+      stripeHalf k i = v ∧ stripeHalf k j = v+t := by
+  obtain ⟨i,j,v,ib,jb,adj,u,w⟩ := stripe_zigzag_edge k t lo hi
+  have bound : stripeZigzag k j ≤ k := by unfold stripeZigzag; split <;> omega
+  refine ⟨k-j,k-i,k-(v+t),by omega,by omega,by omega,?_,?_⟩
+  · rw [stripeHalf,show k-(k-j)=j by omega,w]
+  · rw [stripeHalf,show k-(k-i)=i by omega,u]; omega
+
+/-- A matched pair of odd row differences occurs at offsets i and i+1.
+Both copies avoid row zero. -/
+private theorem stripe_vertical_indices (k i e : Nat) (hi : 1 ≤ i) (hk : i ≤ k) (he : e ≤ 1) :
+    ∃ y z, 0 < y ∧ y < 2*k+2 ∧ 0 < z ∧ z < 2*k+2 ∧ (y+1=z ∨ z+1=y) ∧
+      stripeRowOffset k y = i+e ∧ stripeRowOffset k z = 2*k+1-i+e := by
+  by_cases p : (i+e)%2 = 0
+  · refine ⟨i+e,i+1-e,by omega,by omega,by omega,by omega,by omega,?_,?_⟩
+    · simp [stripeRowOffset,p]
+    · unfold stripeRowOffset; split <;> omega
+  · refine ⟨2*k+2-(i+e),2*k+1-i+e,by omega,by omega,by omega,by omega,by omega,?_,?_⟩
+    · unfold stripeRowOffset; split <;> omega
+    · unfold stripeRowOffset; split <;> omega
+
+
+private theorem stripe_phase (n base a : Nat) (hn : 0 < n) (ha : a < n) :
+    ∃ r, 0 < r ∧ r ≤ n ∧ (base+r)%n = a := by
+  let z := base%n
+  have hz : z < n := Nat.mod_lt _ hn
+  let w := a+n-z
+  have add : z+w = a+n := by dsimp [w]; omega
+  let r := w%n
+  have hr : r < n := Nat.mod_lt _ hn
+  have eq : (base+r)%n = a := by
+    calc
+      _ = (z+w)%n := by simp [z,r,Nat.add_mod_mod,Nat.mod_add_mod]
+      _ = a := by rw [add,Nat.add_mod_right,Nat.mod_eq_of_lt ha]
+  by_cases e : r = 0
+  · exact ⟨n,hn,Nat.le_refl _,by simpa [e,Nat.add_mod_right] using eq⟩
+  · exact ⟨r,by omega,by omega,eq⟩
+
+private def StripeInterior (k : Nat) (b : Board) : Prop :=
+  ∀ y x, y < 2*k+2 → x < 2*k+2 → (0 < y ∨ k < x) →
+    entry b (stripePoint k y x) = some (stripeLabel k y x)
+
+private theorem stripeInterior_cyclic (k : Nat) : StripeInterior k (cyclicBoard k) :=
+  fun y x hy hx used => stripe_entry k y x hy hx (by omega)
+
+private theorem stripe_contact {k : Nat} {b : Board} (shape : StripeInterior k b) (y x z w base d a : Nat)
+    (hy : y < 2*k+2) (hx : x < 2*k+2) (hz : z < 2*k+2) (hw : w < 2*k+2)
+    (py : 0 < y ∨ k < x) (pz : 0 < z ∨ k < w)
+    (adj : (y=z ∧ (x+1=w ∨ w+1=x)) ∨ (x=w ∧ (y+1=z ∨ z+1=y)))
+    (first : stripeRowOffset k y + 2*stripeColumnIndex k x = base)
+    (second : stripeRowOffset k z + 2*stripeColumnIndex k w = base+d)
+    (phase : base%(4*k+3) = a) :
+    edge (a+1) ((a+d)%(4*k+3)+1) ⊆ edges b := by
+  have eq : (base+d)%(4*k+3) = (a+d)%(4*k+3) := by
+    rw [← phase,Nat.mod_add_mod]
+  have p := shape y x hy hx py
+  have q := shape z w hz hw pz
+  simp only [stripeLabel,first,phase] at p
+  simp only [stripeLabel,second,eq] at q
+  apply contact_of_adjacent_entries p q
+  simp only [stripePoint,adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq]
+  omega
+
+private theorem stripe_even {k : Nat} {b : Board} (shape : StripeInterior k b) (a t : Nat) (ha : a < 4*k+3) (ht : 0 < t) (hk : t ≤ k) :
+    edge (a+1) ((a+2*t)%(4*k+3)+1) ⊆ edges b := by
+  obtain ⟨i,j,v,hi,hj,adj,hv,hv'⟩ := stripe_horizontal_indices k t ht hk
+  obtain ⟨r,hr,hn,phase⟩ := stripe_phase (4*k+3) (2*v) a (by omega) ha
+  by_cases small : r < 2*k+2
+  · obtain ⟨y,hy,uy,zero⟩ := stripe_row_inv k r small
+    have pos : 0 < y := by omega
+    apply stripe_contact shape y i y j (2*v+r) (2*t) a hy (by omega) hy (by omega)
+      (Or.inl pos) (Or.inl pos) (Or.inl ⟨rfl,adj⟩) _ _ phase
+    · simp [stripeColumnIndex,hi,hv,uy,Nat.add_comm]
+    · simp [stripeColumnIndex,hj,hv',uy]; omega
+  · obtain ⟨y,hy,uy,_⟩ := stripe_row_inv k (r-(2*k+2)) (by omega)
+    let x := 2*k+1-i
+    let w := 2*k+1-j
+    have cx : stripeColumnIndex k x = k+1+v := by
+      simp [x,stripeColumnIndex,show ¬ 2*k+1-i ≤ k by omega,
+        show 2*k+1-(2*k+1-i)=i by omega,hv]
+    have cw : stripeColumnIndex k w = k+1+(v+t) := by
+      simp [w,stripeColumnIndex,show ¬ 2*k+1-j ≤ k by omega,
+        show 2*k+1-(2*k+1-j)=j by omega,hv']
+    have bounds : x < 2*k+2 ∧ w < 2*k+2 ∧ k < x ∧ k < w ∧ (x+1=w ∨ w+1=x) := by
+      dsimp [x,w]; omega
+    apply stripe_contact shape y x y w (2*v+r) (2*t) a hy bounds.1 hy bounds.2.1
+      (Or.inr bounds.2.2.1) (Or.inr bounds.2.2.2.1) (Or.inl ⟨rfl,bounds.2.2.2.2⟩) _ _ phase
+    · rw [uy,cx]; omega
+    · rw [uy,cw]; omega
+
+private theorem stripe_odd {k : Nat} {b : Board} (shape : StripeInterior k b) (a t : Nat) (ha : a < 4*k+3) (ht : t < k) :
+    edge (a+1) ((a+(2*t+1))%(4*k+3)+1) ⊆ edges b := by
+  let i := k-t
+  obtain ⟨r,_,hr,phase⟩ := stripe_phase (4*k+3) i a (by omega) ha
+  -- Replacing a phase of n by zero keeps the chosen column index in range.
+  let s := if r = 4*k+3 then 0 else r
+  have hs : s < 4*k+3 := by dsimp [s]; split <;> omega
+  have eq : (i+s)%(4*k+3) = a := by
+    dsimp [s]; split
+    · rename_i h; simpa [h,Nat.add_mod_right] using phase
+    · exact phase
+  obtain ⟨y,z,yp,yb,zp,zb,adj,uy,uz⟩ := stripe_vertical_indices k i (s%2)
+    (by dsimp [i]; omega) (by dsimp [i]; omega) (by omega)
+  obtain ⟨x,xb,cx⟩ := stripe_col_inv k (s/2) (by omega)
+  apply stripe_contact shape y x z x (i+s) (2*t+1) a yb xb zb xb (Or.inl yp) (Or.inl zp)
+    (Or.inr ⟨rfl,adj⟩) _ _ eq
+  · rw [uy,cx]; omega
+  · rw [uz,cx]; dsimp [i]; omega
+
+/-- Every cyclic difference from 1 to 2k is realized at every starting color. -/
+private theorem stripe_short {k : Nat} {b : Board} (shape : StripeInterior k b) (a d : Nat) (ha : a < 4*k+3) (hd : 0 < d) (hk : d ≤ 2*k) :
+    edge (a+1) ((a+d)%(4*k+3)+1) ⊆ edges b := by
+  by_cases even : d%2 = 0
+  · have eq : 2*(d/2) = d := by omega
+    simpa only [eq] using stripe_even shape a (d/2) ha (by omega) (by omega)
+  · have eq : 2*(d/2)+1 = d := by omega
+    simpa only [eq] using stripe_odd shape a (d/2) ha (by omega)
+
+
+theorem cyclicBoard_contacts (k a d : Nat) (ha : a < 4*k+3) (hd : 0 < d) (hk : d ≤ 2*k) :
+    edge (a+1) ((a+d)%(4*k+3)+1) ⊆ edges (cyclicBoard k) :=
+  stripe_short (stripeInterior_cyclic k) a d ha hd hk
+
+private def stripeSites (x y : Nat) : Nat → List Point
+  | 0 => []
+  | n+1 => (x,y) :: stripeSites (x+1) y n
+
+private theorem stripeSites_row (r : Row) (x y : Nat) (h : ∀ c ∈ r, c ≠ 0) :
+    rowSitesFrom r x y = stripeSites x y r.length := by
+  induction r generalizing x with
+  | nil => rfl
+  | cons a r ih =>
+    have ha := h a (by simp)
+    have rest := ih (x+1) (fun c hc => h c (by simp [hc]))
+    simpa [rowSitesFrom,List.zipIdx_cons,ha,stripeSites] using rest
+
+private theorem stripeSites_attaches (x y n : Nat) (seen : List Point) (h : (x,y) ∈ seen) :
+    attaches seen (stripeSites (x+1) y n) = true := by
+  induction n generalizing x seen with
+  | zero => rfl
+  | succ n ih =>
+    exact Bool.and_eq_true_iff.mpr ⟨List.any_eq_true.mpr ⟨(x,y), h,by simp [adjacent]⟩,
+      ih (x+1) _ (by simp)⟩
+
+private theorem full_rows_attach (b : Board) (y : Nat) (seen : List Point)
+    (prev : (0,y) ∈ seen) (nonempty : ∀ r ∈ b, r ≠ [])
+    (positive : ∀ r ∈ b, ∀ c ∈ r, c ≠ 0) : attaches seen (sitesFrom b (y+1)) = true := by
+  induction b generalizing y seen with
+  | nil => rfl
+  | cons r rs ih =>
+    have ne := nonempty r (by simp)
+    cases r with
+    | nil => contradiction
+    | cons a r =>
+      have row := stripeSites_row (a::r) 0 (y+1) (positive _ (by simp))
+      change attaches seen (rowSitesFrom (a::r) 0 (y+1) ++ sitesFrom rs (y+1+1)) = true
+      rw [row,attaches_append]
+      apply Bool.and_eq_true_iff.mpr
+      constructor
+      · exact Bool.and_eq_true_iff.mpr ⟨List.any_eq_true.mpr ⟨(0,y),prev,by simp [adjacent]⟩,
+          stripeSites_attaches 0 (y+1) r.length _ (by simp)⟩
+      · apply ih (y+1)
+        · simp [stripeSites]
+        · intro s hs; exact nonempty s (by simp [hs])
+        · intro s hs; exact positive s (by simp [hs])
+
+private theorem connected_full_rows {b : Board} (hb : b ≠ [])
+    (nonempty : ∀ r ∈ b, r ≠ []) (positive : ∀ r ∈ b, ∀ c ∈ r, c ≠ 0) : Connected b := by
+  cases b with
+  | nil => contradiction
+  | cons r rs =>
+    have ne := nonempty r (by simp)
+    cases r with
+    | nil => contradiction
+    | cons a r =>
+      have row := stripeSites_row (a::r) 0 0 (positive _ (by simp))
+      have shape : sites ((a::r)::rs) = (0,0)::(stripeSites 1 0 r.length ++ sitesFrom rs 1) := by
+        change rowSitesFrom (a::r) 0 0 ++ sitesFrom rs 1 = _
+        rw [row]; rfl
+      refine ⟨(0,0),stripeSites 1 0 r.length ++ sitesFrom rs 1,by rw [shape],?_⟩
+      rw [attaches_append]
+      exact Bool.and_eq_true_iff.mpr ⟨stripeSites_attaches 0 0 r.length _ (by simp),
+        full_rows_attach rs 0 _ (by simp) (fun s hs => nonempty s (by simp [hs]))
+          (fun s hs => positive s (by simp [hs]))⟩
+
+private theorem cyclicBoard_rows (k : Nat) : ∀ r ∈ cyclicBoard k,
+    r ≠ [] ∧ ∀ c ∈ r, 0 < c ∧ c ≤ 4*k+3 := by
+  intro r hr
+  obtain ⟨y,_,rfl⟩ := List.mem_map.mp hr
+  constructor
+  · intro empty
+    have l := congrArg List.length empty
+    simp only [List.length_map,List.length_range,List.length_nil] at l
+    unfold stripeWidth at l; split at l <;> omega
+  · intro c hc
+    obtain ⟨x,_,rfl⟩ := List.mem_map.mp hc
+    unfold stripeLabel
+    have := Nat.mod_lt (stripeRowOffset k (2*k+1-y) + 2*stripeColumnIndex k (2*k+1-x))
+      (by omega : 0 < 4*k+3)
+    omega
+
+theorem cyclicBoard_connected (k : Nat) : Connected (cyclicBoard k) := by
+  apply connected_full_rows
+  · intro empty
+    have l := congrArg List.length empty
+    simp [cyclicBoard] at l
+  · exact fun r hr => (cyclicBoard_rows k r hr).1
+  · exact fun r hr c hc => Nat.ne_of_gt ((cyclicBoard_rows k r hr).2 c hc).1
+
+private theorem cells_nonzero {r : Row} (h : ∀ c ∈ r, c ≠ 0) : cells r = r.length := by
+  induction r with
+  | nil => rfl
+  | cons c r ih =>
+    simp [cells,h c (by simp),ih (fun d hd => h d (by simp [hd])),Nat.add_comm]
+
+theorem cyclicBoard_area (k : Nat) : area (cyclicBoard k) = target k := by
+  let row := fun y => (List.range (stripeWidth k y)).map fun x => stripeLabel k (2*k+1-y) (2*k+1-x)
+  have size (y : Nat) : cells (row y) = stripeWidth k y := by
+    rw [cells_nonzero]
+    · simp [row]
+    · intro c hc; obtain ⟨x,_,rfl⟩ := List.mem_map.mp hc; simp [stripeLabel]
+  have full (n : Nat) (hn : n ≤ 2*k+1) : area ((List.range n).map row) = n*(2*k+2) := by
+    induction n with
+    | zero => simp [area]
+    | succ n ih =>
+      rw [List.range_succ,List.map_append,area_append,ih (by omega)]
+      simp only [List.map_cons,List.map_nil,area,size,stripeWidth,if_neg (show n ≠ 2*k+1 by omega),Nat.add_zero]
+      exact (Nat.succ_mul n (2*k+2)).symm
+  change area ((List.range ((2*k+1)+1)).map row) = _
+  rw [List.range_succ,List.map_append,area_append,full _ (by omega)]
+  simp only [List.map_cons,List.map_nil,area,size,stripeWidth,if_true,Nat.add_zero,
+    target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,Nat.mul_left_comm k 2 k]
+  omega
+
+
+/-- Only the longest cyclic distance is left to cover. With 4k+3 colors its
+edges form a single cycle, since twice the step equals -1 modulo 4k+3. -/
+def longestPairs (k : Nat) : List Pair :=
+  (List.range (4*k+3)).map fun a =>
+    let b := (a+(2*k+1))%(4*k+3)+1
+    (min (a+1) b,max (a+1) b)
+
+private theorem stripe_except_longest {k : Nat} {board : Board} (shape : StripeInterior k board) (p : Pair) (hp : p ∈ required (4*k+3)) :
+    p ∈ edges board ∨ p ∈ longestPairs k := by
+  obtain ⟨a,b⟩ := p
+  obtain ⟨ap,ab,bn⟩ := (mem_required _ _ _).mp hp
+  have witness (s d : Nat) (hs : s < 4*k+3) (hd : 0 < d) (lim : d ≤ 2*k+1) :
+      let j := (s+d)%(4*k+3)+1
+      (min (s+1) j,max (s+1) j) ∈ edges board ∨
+        (min (s+1) j,max (s+1) j) ∈ longestPairs k := by
+    dsimp only
+    by_cases short : d ≤ 2*k
+    · left; apply stripe_short shape s d hs hd short
+      simp [edge]
+    · have eq : d = 2*k+1 := by omega
+      subst d
+      right; exact List.mem_map.mpr ⟨s,List.mem_range.mpr hs,rfl⟩
+  by_cases short : b-a ≤ 2*k+1
+  · have h := witness (a-1) (b-a) (by omega) (by omega) short
+    simpa only [show a-1+(b-a) = b-1 by omega,Nat.mod_eq_of_lt (show b-1 < 4*k+3 by omega),
+      show a-1+1 = a by omega,show b-1+1=b by omega,Nat.min_eq_left (by omega : a ≤ b),
+      Nat.max_eq_right (by omega : a ≤ b)] using h
+  · have h := witness (b-1) (4*k+3-(b-a)) (by omega) (by omega) (by omega)
+    simpa only [show b-1+(4*k+3-(b-a)) = a-1+(4*k+3) by omega,Nat.add_mod_right,
+      Nat.mod_eq_of_lt (show a-1 < 4*k+3 by omega),show a-1+1=a by omega,
+      show b-1+1=b by omega,Nat.min_eq_right (by omega : a ≤ b),
+      Nat.max_eq_left (by omega : a ≤ b)] using h
+
+
+theorem cyclicBoard_except_longest (k : Nat) (p : Pair) (hp : p ∈ required (4*k+3)) :
+    p ∈ edges (cyclicBoard k) ∨ p ∈ longestPairs k :=
+  stripe_except_longest (stripeInterior_cyclic k) p hp
+
+/-- In each pair of mirror-image columns, every color has a representative. -/
+theorem cyclicBoard_column_pair (k a j : Nat) (ha : a < 4*k+3) (hj : j ≤ k) :
+    ∃ p, min p.1 (2*k+1-p.1) = j ∧ entry (cyclicBoard k) p = some (a+1) := by
+  let v := stripeHalf k j
+  obtain ⟨r,rp,rb,ph⟩ := stripe_phase (4*k+3) (2*v) a (by omega) ha
+  by_cases h : r < 2*k+2
+  · obtain ⟨y,hy,uy,zero⟩ := stripe_row_inv k r h
+    refine ⟨stripePoint k y j,?_,?_⟩
+    · simp only [stripePoint,Nat.min_def]; split <;> omega
+    · rw [stripe_entry k y j hy (by omega) (Or.inl (by omega))]
+      simp [stripeLabel,stripeColumnIndex,hj,uy,v,Nat.add_comm r] at ph ⊢
+      exact ph
+  · obtain ⟨y,hy,uy,_⟩ := stripe_row_inv k (r-(2*k+2)) (by omega)
+    let x := 2*k+1-j
+    have hx : x < 2*k+2 ∧ k < x ∧ 2*k+1-x=j := by dsimp [x]; omega
+    refine ⟨stripePoint k y x,?_,?_⟩
+    · simp only [stripePoint,Nat.min_def]; split <;> omega
+    · rw [stripe_entry k y x hy hx.1 (Or.inr (by omega))]
+      have sum : r-(2*k+2)+2*(k+1+v) = 2*v+r := by omega
+      have cv : stripeColumnIndex k x = k+1+v := by
+        simp [stripeColumnIndex,Nat.not_le.mpr hx.2.1,hx.2.2,v]
+      simp [stripeLabel,uy,cv,sum,ph]
+
+private theorem count_sites_for (c : Nat) (b : Board) :
+    (sites (b.map (List.map (mark c)))).length = colorCount c b := by
+  have row (r : Row) (x y : Nat) :
+      (rowSitesFrom (r.map (mark c)) x y).length = rowCount c r := by
+    induction r generalizing x with
+    | nil => rfl
+    | cons a r ih =>
+      have tail := ih (x+1)
+      by_cases eq : a = c <;>
+        simp [rowSitesFrom,rowCount,mark,eq,List.zipIdx_cons] at tail ⊢ <;> omega
+  suffices ∀ y, (sitesFrom (b.map (List.map (mark c))) y).length = colorCount c b from this 0
+  induction b with
+  | nil => intro y; rfl
+  | cons r rs ih =>
+    intro y
+    change (rowSitesFrom (r.map (mark c)) 0 y ++ sitesFrom (rs.map (List.map (mark c))) (y+1)).length = _
+    rw [List.length_append,row,ih]; rfl
+
+theorem cyclicBoard_multiplicities (k : Nat) :
+    ∃ e, 0 < e ∧ e ≤ 4*k+3 ∧ ∀ c, 0 < c → c ≤ 4*k+3 →
+      colorCount c (cyclicBoard k) = if c=e then k+2 else k+1 := by
+  apply counts_one_above
+  · intro c cp cn
+    let marked := (cyclicBoard k).map (List.map (mark c))
+    let group := fun p : Point => min p.1 (2*k+1-p.1)
+    have cover : ∀ j ∈ List.range (k+1), j ∈ (sites marked).map group := by
+      intro j hj
+      obtain ⟨p,g,he⟩ := cyclicBoard_column_pair k (c-1) j (by omega)
+        (by have := List.mem_range.mp hj; omega)
+      rw [show c-1+1=c by omega] at he
+      have em : entry marked p = some 1 := by
+        unfold entry at he ⊢
+        cases hy : (cyclicBoard k)[p.2]? with
+        | none => simp [hy] at he
+        | some r =>
+          have hx : r[p.1]? = some c := by simpa [hy] using he
+          simp [marked,List.getElem?_map,hy,hx,mark]
+      exact List.mem_map.mpr ⟨p,site_of_entry em (by decide),g⟩
+    have lower := subset_length List.nodup_range cover
+    simpa only [List.length_range,List.length_map,marked,count_sites_for] using lower
+  · rw [sum_colorCount _ _ (fun r hr c hc => ((cyclicBoard_rows k r hr).2 c hc).2),cyclicBoard_area]
+    simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_one,Nat.mul_assoc]; omega
+
+private theorem stripe_long_seam {k : Nat} {board : Board} (shape : StripeInterior k board)
+    (a : Nat) (ha : a < 2*k+1) :
+    edge (a+1) ((a+(2*k+1))%(4*k+3)+1) ⊆ edges board := by
+  obtain ⟨y,hy,uy,y0⟩ := stripe_row_inv k (a+1) (by omega)
+  have pos : 0 < y := by omega
+  have p := shape y (k+1) hy (by omega) (Or.inl pos)
+  have q := shape y k hy (by omega) (Or.inl pos)
+  have mid : stripeHalf k k = k := by simp [stripeHalf,stripeZigzag]
+  have c : stripeColumnIndex k k = k := by simp [stripeColumnIndex,mid]
+  have d : stripeColumnIndex k (k+1) = 2*k+1 := by
+    rw [stripeColumnIndex,if_neg (Nat.not_succ_le_self k),show 2*k+1-(k+1)=k by omega,mid]; omega
+  have mod1 : (a+1+2*(2*k+1))%(4*k+3)=a := by
+    rw [show a+1+2*(2*k+1)=a+(4*k+3) by omega,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+  have mod2 : a+1+2*k=a+(2*k+1) := by omega
+  simp only [stripeLabel,uy,c,d,mod1,mod2] at p q
+  apply contact_of_adjacent_entries p q
+  simp [stripePoint,adjacent,show 2*k+1-(k+1)=k by omega,show 2*k+1-k=k+1 by omega]
+
+private theorem stripe_long_vertical {k : Nat} {b : Board} (shape : StripeInterior k b) (a : Nat) (lo : 2*k+2 ≤ a) (hi : a < 4*k+3)
+    (even : a%2=0) :
+    edge (a+1) ((a+(2*k+1))%(4*k+3)+1) ⊆ edges b := by
+  obtain ⟨j,hj,eq⟩ := stripe_half_inv k (a/2-(k+1)) (by omega)
+  let x := 2*k+1-j
+  have hx : k < x ∧ x < 2*k+2 ∧ 2*k+1-x=j := by dsimp [x]; omega
+  have cv : stripeColumnIndex k x = a/2 := by
+    rw [stripeColumnIndex,if_neg (by omega),hx.2.2,eq]; omega
+  apply stripe_contact shape 0 x 1 x a (2*k+1) a (by omega) hx.2.1 (by omega) hx.2.1
+    (Or.inr (by omega)) (Or.inl (by decide)) (Or.inr ⟨rfl,Or.inl rfl⟩) _ _ (Nat.mod_eq_of_lt hi)
+  · simp [stripeRowOffset,cv]; omega
+  · simp [stripeRowOffset,cv]; omega
+
+/-- The remaining candidates are disjoint pairs. The first uses the last
+color and the others pair the even colors in two consecutive blocks. -/
+def repairPairs (k : Nat) : List Pair :=
+  (2*k+2,4*k+3) :: (List.range k).map (fun j => (2*(j+1),2*(j+1)+2*k+2))
+
+theorem repairPairs_length (k : Nat) : (repairPairs k).length = k+1 := by
+  simp [repairPairs]
+
+/-- No color occurs in two different repair pairs. -/
+theorem repairPairs_disjoint (k : Nat) {p q : Pair} (hp : p ∈ repairPairs k)
+    (hq : q ∈ repairPairs k) (ne : p ≠ q) :
+    p.1 ≠ q.1 ∧ p.1 ≠ q.2 ∧ p.2 ≠ q.1 ∧ p.2 ≠ q.2 := by
+  simp only [repairPairs,List.mem_cons,List.mem_map,List.mem_range] at hp hq
+  rcases hp with rfl | ⟨i,hi,rfl⟩ <;> rcases hq with rfl | ⟨j,hj,rfl⟩
+  · exact (ne rfl).elim
+  · dsimp; omega
+  · dsimp; omega
+  · have diff : i ≠ j := by rintro rfl; exact ne rfl
+    dsimp; omega
+
+private theorem stripe_except_matching {k : Nat} {b : Board} (shape : StripeInterior k b) (p : Pair) (hp : p ∈ required (4*k+3)) :
+    p ∈ edges b ∨ p ∈ repairPairs k := by
+  rcases stripe_except_longest shape p hp with h|h
+  · exact Or.inl h
+  obtain ⟨a,ha,rfl⟩ := List.mem_map.mp h
+  have lim := List.mem_range.mp ha
+  dsimp only
+  by_cases seam : a < 2*k+1
+  · left; apply stripe_long_seam shape a seam; simp [edge]
+  by_cases other : a = 2*k+1
+  · subst a
+    right
+    have sum : 2*k+1+(2*k+1)=4*k+2 := by omega
+    simp [repairPairs,sum,Nat.mod_eq_of_lt (show 4*k+2 < 4*k+3 by omega),
+      Nat.min_eq_left (show 2*k+1+1 ≤ 4*k+2+1 by omega),
+      Nat.max_eq_right (show 2*k+1+1 ≤ 4*k+2+1 by omega)]
+  by_cases even : a%2=0
+  · left; apply stripe_long_vertical shape a (by omega) lim even; simp [edge]
+  let j := (a-(2*k+3))/2
+  have aj : a = 2*k+3+2*j := by dsimp [j]; omega
+  have endp : (a+(2*k+1))%(4*k+3) = 2*j+1 := by
+    rw [show a+(2*k+1)=(2*j+1)+(4*k+3) by omega,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+  right; apply List.mem_cons_of_mem
+  apply List.mem_map.mpr
+  refine ⟨j,List.mem_range.mpr (by omega),?_⟩
+  rw [endp,Nat.min_eq_right (by omega),Nat.max_eq_left (by omega)]
+  exact Prod.ext (by dsimp; omega) (by dsimp; omega)
+
+theorem cyclicBoard_except_matching (k : Nat) (p : Pair) (hp : p ∈ required (4*k+3)) :
+    p ∈ edges (cyclicBoard k) ∨ p ∈ repairPairs k :=
+  stripe_except_matching (stripeInterior_cyclic k) p hp
+
+/-- The last row replaces the corner strip by the partners of the colors
+immediately above it. The index zero supplies the exceptional pair. -/
+private def squareLabel (k y x : Nat) : Nat :=
+  if y = 0 ∧ x ≤ k then
+    let v := stripeHalf k x
+    if v = 0 then 4*k+3 else 2*v
+  else stripeLabel k y x
+
+def cyclicSquare (k : Nat) : Board :=
+  (List.range (2*k+2)).map fun y =>
+    (List.range (2*k+2)).map fun x => squareLabel k (2*k+1-y) (2*k+1-x)
+
+theorem cyclicSquare_dimensions (k : Nat) :
+    (cyclicSquare k).length = 2*k+2 ∧ ∀ r ∈ cyclicSquare k, r.length = 2*k+2 := by
+  constructor
+  · simp [cyclicSquare]
+  · intro r hr; obtain ⟨y,_,rfl⟩ := List.mem_map.mp hr; simp
+
+private theorem square_entry (k y x : Nat) (hy : y < 2*k+2) (hx : x < 2*k+2) :
+    entry (cyclicSquare k) (stripePoint k y x) = some (squareLabel k y x) := by
+  simp [entry,cyclicSquare,stripePoint,List.getElem?_map,List.getElem?_range (by omega : 2*k+1-y < 2*k+2),
+    List.getElem?_range (by omega : 2*k+1-x < 2*k+2),show 2*k+1-(2*k+1-y)=y by omega,
+    show 2*k+1-(2*k+1-x)=x by omega]
+
+private theorem square_interior (k : Nat) : StripeInterior k (cyclicSquare k) := by
+  intro y x yb xb used
+  rw [square_entry _ _ _ yb xb,squareLabel,if_neg (by omega)]
+
+private theorem square_repairs (k : Nat) (p : Pair) (hp : p ∈ repairPairs k) :
+    p ∈ edges (cyclicSquare k) := by
+  have see (v : Nat) (hv : v ≤ k) :
+      edge (if v=0 then 4*k+3 else 2*v) (2*v+2*k+2) ⊆ edges (cyclicSquare k) := by
+    obtain ⟨x,hx,hv'⟩ := stripe_half_inv k v hv
+    have up := square_entry k 0 x (by omega) (by omega)
+    have down := square_entry k 1 x (by omega) (by omega)
+    have top : squareLabel k 0 x = (if v=0 then 4*k+3 else 2*v) := by simp [squareLabel,hx,hv']
+    have base : stripeRowOffset k 1 = 2*k+1 := by simp [stripeRowOffset]
+    have bot : squareLabel k 1 x = 2*v+2*k+2 := by
+      simp only [squareLabel,show ¬ (1=0 ∧ x ≤ k) by omega,if_false, stripeLabel,
+        base,stripeColumnIndex,if_pos hx,hv']
+      rw [Nat.mod_eq_of_lt (by omega)]; omega
+    rw [top] at up; rw [bot] at down
+    apply contact_of_adjacent_entries up down
+    simp [stripePoint,adjacent,show 2*k+1-1=2*k by omega]
+  rcases List.mem_cons.mp hp with rfl|h
+  · apply see 0 (Nat.zero_le _)
+    simp [edge,Nat.min_eq_right (show 2*k+2 ≤ 4*k+3 by omega),
+      Nat.max_eq_left (show 2*k+2 ≤ 4*k+3 by omega)]
+  · obtain ⟨j,hj,rfl⟩ := List.mem_map.mp h
+    apply see (j+1) (by have := List.mem_range.mp hj; omega)
+    simp [edge,show 2*(j+1) ≠ 0 by omega,Nat.min_eq_left (show 2*(j+1) ≤ 2*(j+1)+2*k+2 by omega),
+      Nat.max_eq_right (show 2*(j+1) ≤ 2*(j+1)+2*k+2 by omega)]
+
+private theorem square_rows (k : Nat) : ∀ r ∈ cyclicSquare k, ∀ c ∈ r, 0 < c ∧ c ≤ 4*k+3 := by
+  intro r hr c hc
+  obtain ⟨y,_,rfl⟩ := List.mem_map.mp hr
+  obtain ⟨x,_,rfl⟩ := List.mem_map.mp hc
+  unfold squareLabel
+  split
+  · rename_i h
+    have bound : stripeHalf k (2*k+1-x) ≤ k := by unfold stripeHalf; omega
+    dsimp only; split <;> omega
+  · unfold stripeLabel
+    have := Nat.mod_lt (stripeRowOffset k (2*k+1-y)+2*stripeColumnIndex k (2*k+1-x))
+      (by omega : 0 < 4*k+3)
+    omega
+
+/-- Every pair of 4k+3 colors occurs on a square of even side 2k+2. -/
+theorem cyclicSquare_solves (k : Nat) : Solves (4*k+3) (cyclicSquare k) := by
+  have dims := cyclicSquare_dimensions k
+  refine ⟨fun r hr c hc => (square_rows k r hr c hc).2,connected_full_rows ?_ ?_ ?_,?_⟩
+  · intro e; rw [e] at dims; simp at dims
+  · intro r hr e; have h := dims.2 r hr; simp [e] at h
+  · exact fun r hr c hc => Nat.ne_of_gt (square_rows k r hr c hc).1
+  · intro p hp
+    exact (stripe_except_matching (square_interior k) p hp).elim id (square_repairs k p)
+
+theorem cyclicSquare_area (k : Nat) : area (cyclicSquare k) = (2*k+2)*(2*k+2) := by
+  have sum (b : Board) (dim : ∀ r ∈ b, r.length = 2*k+2)
+      (pos : ∀ r ∈ b, ∀ c ∈ r, c ≠ 0) : area b = b.length*(2*k+2) := by
+    induction b with
+    | nil => simp [area]
+    | cons r rs ih =>
+      rw [area,cells_nonzero (pos r (by simp)),dim r (by simp),
+        ih (fun s hs => dim s (by simp [hs])) (fun s hs => pos s (by simp [hs])),
+        List.length_cons]
+      exact (Nat.add_comm _ _).trans (Nat.succ_mul rs.length (2*k+2)).symm
+  rw [sum _ (cyclicSquare_dimensions k).2 (fun r hr c hc => Nat.ne_of_gt (square_rows k r hr c hc).1),
+    (cyclicSquare_dimensions k).1]
+
+/-- The even square uses exactly k cells more than the general lower bound. -/
+theorem uniform_bounds (k : Nat) : target k ≤ a (4*k+3) ∧ a (4*k+3) ≤ target k+k := by
+  have minimum := minimum_a (n := 4*k+3) (by omega)
+  obtain ⟨v,hv,sv⟩ := minimum.1
+  have upper := minimum.2 _ (cyclicSquare_solves k)
+  rw [cyclicSquare_area] at upper
+  refine ⟨sv ▸ lower_bound k v hv,?_⟩
+  simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_assoc,Nat.mul_left_comm k 2 k] at upper ⊢
+  omega
+
 /-- An oriented grid edge carrying prescribed unsigned labels. -/
 structure Contact (b : Board) (a d : Nat) where
   start : Point
@@ -2555,6 +3154,13 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms finish_one_pair
 #print axioms slack_at_target
 #print axioms dimensions35
+#print axioms cyclicSquare_solves
+#print axioms uniform_bounds
+#print axioms cyclicBoard_except_matching
+#print axioms cyclicBoard_except_longest
+#print axioms cyclicBoard_connected
+#print axioms cyclicBoard_area
+#print axioms cyclicBoard_multiplicities
 #print axioms a35_value
 #print axioms a35_bounds
 #print axioms a39_bounds
