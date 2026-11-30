@@ -2571,6 +2571,214 @@ theorem traded_bounds (k : Nat) :
   refine ⟨(uniform_bounds k).1,?_⟩
   simpa only [tradedBoard_area] using (minimum_a (n := 4*k+3) (by omega)).2 _ (tradedBoard_solves k)
 
+/-- An ordinary group has two colors, interchanged across the central seam.
+Row parity makes horizontal contacts have equal signs and vertical ones
+have opposite signs. -/
+private def ordinaryGroup (k y x : Nat) :=
+  (stripeZigzag (2*k) y + stripeZigzag k x) % (2*k+1)
+
+private def ordinarySign (y : Nat) (mirror : Bool) : Bool :=
+  (decide (y%2=1)) != mirror
+
+private def ordinaryRow (k y : Nat) : Row :=
+  (List.range (2*k+2)).map fun j =>
+    let mirror := decide (j≤k)
+    let x := if j≤k then k-j else j-(k+1)
+    groupColor (ordinaryGroup k y x) (ordinarySign y mirror)
+
+/-- The two halves of this rectangle contain all pairs of the first 4k+2
+colors. Its area leaves exactly k+2 cells for the exceptional color. -/
+def ordinaryBoard (k : Nat) : Board := (List.range (2*k+1)).map (ordinaryRow k)
+
+private def ordinaryPoint (k y x : Nat) (mirror : Bool) : Point :=
+  (if mirror then k-x else k+1+x,y)
+
+private theorem ordinary_entry (k y x : Nat) (s : Bool) (hy : y≤2*k) (hx : x≤k) :
+    entry (ordinaryBoard k) (ordinaryPoint k y x s) =
+      some (groupColor (ordinaryGroup k y x) (ordinarySign y s)) := by
+  cases s <;> simp [ordinaryBoard,ordinaryRow,entry,ordinaryPoint,List.getElem?_map,
+    List.getElem?_range (show y<2*k+1 by omega),
+    List.getElem?_range (show k-x<2*k+2 by omega),List.getElem?_range (show k+1+x<2*k+2 by omega),
+    show ¬ k+1+x≤k by omega,show k-x≤k by omega,show k-(k-x)=x by omega,show k+1+x-(k+1)=x by omega]
+
+private theorem ordinary_adjacent (k y x z w : Nat) (s : Bool) (hx : x≤k) (hw : w≤k)
+    (adj : stepGrid x y w z) :
+    adjacent (ordinaryPoint k y x s) (ordinaryPoint k z w s) = true := by
+  cases s <;> simp only [ordinaryPoint,adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq,
+    Bool.false_eq_true,if_false,if_true] <;> unfold stepGrid at adj <;> omega
+
+private theorem zigzag_edge_at (K d : Nat) (hd : 0<d) (hk : d≤K) :
+    ∃ i j, i≤K ∧ j≤K ∧ (i+1=j ∨ j+1=i) ∧
+      stripeZigzag K i = (K+1-d)/2 ∧ stripeZigzag K j = (K+1-d)/2+d := by
+  let q := K-d
+  by_cases even : q%2=0
+  · refine ⟨q,q+1,by dsimp [q]; omega,by dsimp [q]; omega,Or.inl rfl,?_,?_⟩
+    · rw [stripeZigzag,if_pos even]; dsimp [q] at *; omega
+    · rw [stripeZigzag,if_neg (show ¬(q+1)%2=0 by omega)]; dsimp [q] at *; omega
+  · refine ⟨q+1,q,by dsimp [q]; omega,by dsimp [q]; omega,Or.inr rfl,?_,?_⟩
+    · rw [stripeZigzag,if_pos (show (q+1)%2=0 by omega)]; dsimp [q] at *; omega
+    · rw [stripeZigzag,if_neg even]; dsimp [q] at *; omega
+
+private theorem offset_mod (m base a : Nat) (hm : 0<m) (ha : a<m) :
+    ∃ r, r<m ∧ (base+r)%m=a := by
+  obtain ⟨s,_,_,eq⟩ := stripe_phase m base a hm ha
+  exact ⟨s%m,Nat.mod_lt _ hm,by simpa only [Nat.add_mod_mod] using eq⟩
+
+private theorem ordinary_horizontal (k a d : Nat) (ha : a<2*k+1) (hd : 0<d) (hk : d≤k) :
+    ∃ y x w, y≤2*k ∧ x≤k ∧ w≤k ∧ (x+1=w ∨ w+1=x) ∧
+      ordinaryGroup k y x=a ∧ ordinaryGroup k y w=(a+d)%(2*k+1) := by
+  obtain ⟨x,w,p,hx,hw,adj,ex,ew⟩ := stripe_zigzag_edge k d hd hk
+  obtain ⟨r,hr,phase⟩ := offset_mod (2*k+1) p a (by omega) ha
+  obtain ⟨y,hy,ey⟩ := stripe_zigzag_inv (2*k) r (by omega)
+  refine ⟨y,x,w,hy,hx,hw,adj,?_,?_⟩
+  · simpa only [ordinaryGroup,ex,ey,Nat.add_comm r p] using phase
+  · rw [ordinaryGroup,ey,ew,show r+(p+d)=(p+r)+d by omega,←phase,Nat.mod_add_mod]
+
+private theorem ordinary_vertical (k a d : Nat) (ha : a<2*k+1) (hd : 0<d) (hk : d≤k) :
+    ∃ x y z, x≤k ∧ y≤2*k ∧ z≤2*k ∧ (y+1=z ∨ z+1=y) ∧
+      ordinaryGroup k y x=a ∧ ordinaryGroup k z x=(a+d)%(2*k+1) := by
+  let m := 2*k+1
+  let p := (m-d)/2
+  obtain ⟨r,hr,phase⟩ := offset_mod m p a (by dsimp [m]; omega) ha
+  by_cases low : r≤k
+  · obtain ⟨x,hx,ex⟩ := stripe_zigzag_inv k r low
+    obtain ⟨y,z,hy,hz,adj,ey,ez⟩ := zigzag_edge_at (2*k) d hd (by omega)
+    change stripeZigzag (2*k) y = p at ey
+    change stripeZigzag (2*k) z = p+d at ez
+    refine ⟨x,y,z,hx,hy,hz,adj,?_,?_⟩
+    · simpa only [ordinaryGroup,ex,ey] using phase
+    · rw [ordinaryGroup,ex,ez,show p+d+r=(p+r)+d by omega,←phase,Nat.mod_add_mod]
+  · let D := m-d
+    let q := (m-D)/2
+    let v := p+r-(q+D)
+    have fit : v≤k ∧ q+D+v=p+r := by dsimp [v,q,D,p,m] at *; omega
+    obtain ⟨x,hx,ex⟩ := stripe_zigzag_inv k v fit.1
+    obtain ⟨z,y,hz,hy,adj,ez,ey⟩ := zigzag_edge_at (2*k) D (by dsimp [D,m]; omega)
+      (by dsimp [D,m]; omega)
+    change stripeZigzag (2*k) z = q at ez
+    change stripeZigzag (2*k) y = q+D at ey
+    refine ⟨x,y,z,hx,hy,hz,Or.symm adj,?_,?_⟩
+    · simpa only [ordinaryGroup,ex,ey,fit.2] using phase
+    · have sum : p+r+d=q+v+m := by dsimp [D,m] at *; omega
+      change (stripeZigzag (2*k) z+stripeZigzag k x)%m=(a+d)%m
+      rw [ez,ex,←phase,Nat.mod_add_mod,sum,Nat.add_mod_right]
+
+private theorem ordinary_link (k y x z w : Nat) (s t : Bool) (hy : y≤2*k) (hx : x≤k)
+    (hz : z≤2*k) (hw : w≤k) (adj : stepGrid x y w z) (par : y%2=z%2 ↔ s=t) :
+    edge (groupColor (ordinaryGroup k y x) s) (groupColor (ordinaryGroup k z w) t) ⊆
+      edges (ordinaryBoard k) := by
+  let flip := (decide (y%2=1)) != s
+  have bits : ordinarySign y flip = s ∧ ordinarySign z flip = t := by
+    cases s <;> cases t <;> by_cases a : y%2=1 <;> by_cases b : z%2=1 <;>
+      simp_all [ordinarySign,flip] <;> omega
+  simpa only [bits.1,bits.2] using contact_of_adjacent_entries
+    (ordinary_entry k y x flip hy hx) (ordinary_entry k z w flip hz hw)
+    (ordinary_adjacent k y x z w flip hx hw adj)
+
+private theorem ordinary_distance (k a d : Nat) (s t : Bool) (ha : a<2*k+1)
+    (hd : 0<d) (hk : d≤k) :
+    edge (groupColor a s) (groupColor ((a+d)%(2*k+1)) t) ⊆ edges (ordinaryBoard k) := by
+  by_cases same : s=t
+  · obtain ⟨y,x,w,hy,hx,hw,adj,first,second⟩ := ordinary_horizontal k a d ha hd hk
+    simpa only [first,second] using ordinary_link k y x y w s t hy hx hy hw
+      (Or.inl ⟨rfl,adj⟩) (by simp [same])
+  · obtain ⟨x,y,z,hx,hy,hz,adj,first,second⟩ := ordinary_vertical k a d ha hd hk
+    simpa only [first,second] using ordinary_link k y x z x s t hy hx hz hx
+      (Or.inr ⟨rfl,adj⟩) (by simp [same]; omega)
+
+private theorem ordinary_mates (k i : Nat) (s t : Bool) (hi : i<2*k+1) (st : s≠t) :
+    edge (groupColor i s) (groupColor i t) ⊆ edges (ordinaryBoard k) := by
+  obtain ⟨y,hy,off⟩ := stripe_zigzag_inv (2*k) i (by omega)
+  have zero : stripeZigzag k 0 = 0 := by simp [stripeZigzag]
+  have group : ordinaryGroup k y 0 = i := by simp [ordinaryGroup,zero,off,Nat.mod_eq_of_lt hi]
+  let flip := (decide (y%2=1)) != s
+  have bits : ordinarySign y flip = s ∧ ordinarySign y (!flip) = t := by
+    cases s <;> cases t <;> by_cases p : y%2=1 <;> simp_all [ordinarySign,flip]
+  have adj : adjacent (ordinaryPoint k y 0 flip) (ordinaryPoint k y 0 (!flip)) = true := by
+    cases flip <;> simp [ordinaryPoint,adjacent]
+  simpa only [bits.1,bits.2,group] using contact_of_adjacent_entries
+    (ordinary_entry k y 0 flip hy (Nat.zero_le _)) (ordinary_entry k y 0 (!flip) hy (Nat.zero_le _)) adj
+
+private theorem ordinary_covers (k : Nat) (p : Pair) (hp : p ∈ required (4*k+2)) :
+    p ∈ edges (ordinaryBoard k) := by
+  obtain ⟨a,d⟩ := p
+  obtain ⟨ap,ad,dn⟩ := (mem_required _ _ _).mp hp
+  have mem : (a,d) ∈ edge a d := by
+    simp [edge,show a≠0 by omega,show d≠0 by omega,Nat.min_eq_left (by omega : a≤d),Nat.max_eq_right (by omega : a≤d)]
+  suffices edge a d ⊆ edges (ordinaryBoard k) from this mem
+  obtain ⟨i,s,rfl⟩ := groupColor_repr (m := 2*k+1) ap (by omega)
+  obtain ⟨j,t,rfl⟩ := groupColor_repr (m := 2*k+1) (by omega : 0<d) (by omega)
+  have order : i.val≤j.val := by
+    by_cases h : i.val≤j.val
+    · exact h
+    · have := groupColor_lt (show j.val<i.val by omega) t s; omega
+  by_cases eq : i=j
+  · subst j
+    exact ordinary_mates k i.val s t i.isLt (fun e => by subst t; omega)
+  have lt : i.val<j.val := by
+    have ne : i.val≠j.val := fun e => eq (Fin.ext e)
+    omega
+  by_cases short : j.val-i.val≤k
+  · have sum : i.val+(j.val-i.val)=j.val := by omega
+    simpa only [sum,Nat.mod_eq_of_lt j.isLt] using
+      ordinary_distance k i.val (j.val-i.val) s t i.isLt (by omega) short
+  · rw [edge_comm]
+    have sum : j.val+(2*k+1-(j.val-i.val))=i.val+(2*k+1) := by have := j.isLt; omega
+    simpa only [sum,Nat.add_mod_right,Nat.mod_eq_of_lt i.isLt] using
+      ordinary_distance k j.val (2*k+1-(j.val-i.val)) t s j.isLt (by have := j.isLt; omega) (by omega)
+
+private theorem ordinary_rows (k : Nat) {r : Row} (h : r ∈ ordinaryBoard k) :
+    r.length = 2*k+2 ∧ ∀ c ∈ r, 0<c ∧ c≤4*k+2 := by
+  obtain ⟨y,_,rfl⟩ := List.mem_map.mp h
+  refine ⟨by simp [ordinaryRow],?_⟩
+  intro c hc
+  obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+  have bound (x : Nat) : ordinaryGroup k y x < 2*k+1 := Nat.mod_lt _ (by omega)
+  have colors (x : Nat) (s : Bool) :
+      0 < groupColor (ordinaryGroup k y x) s ∧ groupColor (ordinaryGroup k y x) s ≤ 4*k+2 := by
+    have h := bound x
+    cases s <;> simp [groupColor] <;> omega
+  exact colors _ _
+
+theorem ordinaryBoard_solves (k : Nat) : Solves (4*k+2) (ordinaryBoard k) := by
+  refine ⟨fun _ hr c hc => ((ordinary_rows k hr).2 c hc).2,connected_full_rows ?_ ?_ ?_,ordinary_covers k⟩
+  · intro e
+    have len := congrArg List.length e
+    simp [ordinaryBoard] at len
+  · intro r hr e; have len := (ordinary_rows k hr).1; simp [e] at len
+  · intro r hr c hc; exact Nat.ne_of_gt ((ordinary_rows k hr).2 c hc).1
+
+theorem ordinaryBoard_area (k : Nat) : area (ordinaryBoard k) = (4*k+2)*(k+1) := by
+  rw [area_full_rows _ (2*k+2) (fun _ hr => (ordinary_rows k hr).1)
+    (fun _ hr c hc => Nat.ne_of_gt ((ordinary_rows k hr).2 c hc).1)]
+  simp only [ordinaryBoard,List.length_map,List.length_range,Nat.add_mul,Nat.mul_add,
+    Nat.mul_assoc,Nat.mul_left_comm k 2 k,Nat.mul_one,Nat.one_mul]
+  omega
+
+/-- The ordinary colors already attain the individual color-capacity bound. -/
+theorem ordinary_minimum (k : Nat) : a (4*k+2) = (4*k+2)*(k+1) := by
+  apply (minimum_iff_value (by omega)).mp
+  refine ⟨⟨_,ordinaryBoard_solves k,ordinaryBoard_area k⟩,?_⟩
+  intro b ok
+  rw [←sum_colorCount _ _ ok.1]
+  apply sum_floor
+  intro c hp hc
+  have cap := color_capacity (4*k+2) c b ok hp hc
+  omega
+
+/-- Extending an optimal ordinary-color rectangle with an area increase of
+at most k+2 would attain the lower bound for the next color. -/
+theorem conjecture_iff_last_color :
+    Conjecture ↔ ∀ k, a (4*k+3) ≤ a (4*k+2)+(k+2) := by
+  rw [conjecture_iff_values]
+  have size (k : Nat) : target k = a (4*k+2)+(k+2) := by
+    rw [ordinary_minimum]
+    simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_assoc,Nat.mul_one]
+    omega
+  constructor
+  · intro h k; exact Nat.le_of_eq ((h k).trans (size k))
+  · intro h k; exact Nat.le_antisymm ((size k).symm ▸ h k) (traded_bounds k).1
+
 /-- An oriented grid edge carrying prescribed unsigned labels. -/
 structure Contact (b : Board) (a d : Nat) where
   start : Point
@@ -3550,6 +3758,8 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms cyclicSquare_solves
 #print axioms uniform_bounds
 #print axioms traded_bounds
+#print axioms conjecture_iff_last_color
+#print axioms ordinary_minimum
 #print axioms cyclicBoard_except_matching
 #print axioms cyclicBoard_except_longest
 #print axioms cyclicBoard_connected
