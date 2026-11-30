@@ -1701,7 +1701,22 @@ private def StripeInterior (k : Nat) (b : Board) : Prop :=
 private theorem stripeInterior_cyclic (k : Nat) : StripeInterior k (cyclicBoard k) :=
   fun y x hy hx used => stripe_entry k y x hy hx (by omega)
 
-private theorem stripe_contact {k : Nat} {b : Board} (shape : StripeInterior k b) (y x z w base d a : Nat)
+private def stepGrid (x y w z : Nat) : Prop :=
+  (y=z ∧ (x+1=w ∨ w+1=x)) ∨ (x=w ∧ (y+1=z ∨ z+1=y))
+
+private def StripeContacts (k : Nat) (b : Board) : Prop :=
+  ∀ y x z w, y < 2*k+2 → x < 2*k+2 → z < 2*k+2 → w < 2*k+2 →
+    (0 < y ∨ k < x) → (0 < z ∨ k < w) → stepGrid x y w z →
+    edge (stripeLabel k y x) (stripeLabel k z w) ⊆ edges b
+
+private theorem contacts_of_interior {k : Nat} {b : Board} (h : StripeInterior k b) :
+    StripeContacts k b := by
+  intro y x z w hy hx hz hw py pz adj
+  apply contact_of_adjacent_entries (h y x hy hx py) (h z w hz hw pz)
+  simp only [stripePoint,adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq]
+  unfold stepGrid at adj; omega
+
+private theorem stripe_contact {k : Nat} {b : Board} (shape : StripeContacts k b) (y x z w base d a : Nat)
     (hy : y < 2*k+2) (hx : x < 2*k+2) (hz : z < 2*k+2) (hw : w < 2*k+2)
     (py : 0 < y ∨ k < x) (pz : 0 < z ∨ k < w)
     (adj : (y=z ∧ (x+1=w ∨ w+1=x)) ∨ (x=w ∧ (y+1=z ∨ z+1=y)))
@@ -1711,15 +1726,9 @@ private theorem stripe_contact {k : Nat} {b : Board} (shape : StripeInterior k b
     edge (a+1) ((a+d)%(4*k+3)+1) ⊆ edges b := by
   have eq : (base+d)%(4*k+3) = (a+d)%(4*k+3) := by
     rw [← phase,Nat.mod_add_mod]
-  have p := shape y x hy hx py
-  have q := shape z w hz hw pz
-  simp only [stripeLabel,first,phase] at p
-  simp only [stripeLabel,second,eq] at q
-  apply contact_of_adjacent_entries p q
-  simp only [stripePoint,adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq]
-  omega
+  simpa only [stripeLabel,first,second,phase,eq] using shape y x z w hy hx hz hw py pz adj
 
-private theorem stripe_even {k : Nat} {b : Board} (shape : StripeInterior k b) (a t : Nat) (ha : a < 4*k+3) (ht : 0 < t) (hk : t ≤ k) :
+private theorem stripe_even {k : Nat} {b : Board} (shape : StripeContacts k b) (a t : Nat) (ha : a < 4*k+3) (ht : 0 < t) (hk : t ≤ k) :
     edge (a+1) ((a+2*t)%(4*k+3)+1) ⊆ edges b := by
   obtain ⟨i,j,v,hi,hj,adj,hv,hv'⟩ := stripe_horizontal_indices k t ht hk
   obtain ⟨r,hr,hn,phase⟩ := stripe_phase (4*k+3) (2*v) a (by omega) ha
@@ -1746,7 +1755,7 @@ private theorem stripe_even {k : Nat} {b : Board} (shape : StripeInterior k b) (
     · rw [uy,cx]; omega
     · rw [uy,cw]; omega
 
-private theorem stripe_odd {k : Nat} {b : Board} (shape : StripeInterior k b) (a t : Nat) (ha : a < 4*k+3) (ht : t < k) :
+private theorem stripe_odd {k : Nat} {b : Board} (shape : StripeContacts k b) (a t : Nat) (ha : a < 4*k+3) (ht : t < k) :
     edge (a+1) ((a+(2*t+1))%(4*k+3)+1) ⊆ edges b := by
   let i := k-t
   obtain ⟨r,_,hr,phase⟩ := stripe_phase (4*k+3) i a (by omega) ha
@@ -1766,7 +1775,7 @@ private theorem stripe_odd {k : Nat} {b : Board} (shape : StripeInterior k b) (a
   · rw [uz,cx]; dsimp [i]; omega
 
 /-- Every cyclic difference from 1 to 2k is realized at every starting color. -/
-private theorem stripe_short {k : Nat} {b : Board} (shape : StripeInterior k b) (a d : Nat) (ha : a < 4*k+3) (hd : 0 < d) (hk : d ≤ 2*k) :
+private theorem stripe_short {k : Nat} {b : Board} (shape : StripeContacts k b) (a d : Nat) (ha : a < 4*k+3) (hd : 0 < d) (hk : d ≤ 2*k) :
     edge (a+1) ((a+d)%(4*k+3)+1) ⊆ edges b := by
   by_cases even : d%2 = 0
   · have eq : 2*(d/2) = d := by omega
@@ -1777,7 +1786,7 @@ private theorem stripe_short {k : Nat} {b : Board} (shape : StripeInterior k b) 
 
 theorem cyclicBoard_contacts (k a d : Nat) (ha : a < 4*k+3) (hd : 0 < d) (hk : d ≤ 2*k) :
     edge (a+1) ((a+d)%(4*k+3)+1) ⊆ edges (cyclicBoard k) :=
-  stripe_short (stripeInterior_cyclic k) a d ha hd hk
+  stripe_short (contacts_of_interior (stripeInterior_cyclic k)) a d ha hd hk
 
 private def stripeSites (x y : Nat) : Nat → List Point
   | 0 => []
@@ -1898,7 +1907,7 @@ def longestPairs (k : Nat) : List Pair :=
     let b := (a+(2*k+1))%(4*k+3)+1
     (min (a+1) b,max (a+1) b)
 
-private theorem stripe_except_longest {k : Nat} {board : Board} (shape : StripeInterior k board) (p : Pair) (hp : p ∈ required (4*k+3)) :
+private theorem stripe_except_longest {k : Nat} {board : Board} (shape : StripeContacts k board) (p : Pair) (hp : p ∈ required (4*k+3)) :
     p ∈ edges board ∨ p ∈ longestPairs k := by
   obtain ⟨a,b⟩ := p
   obtain ⟨ap,ab,bn⟩ := (mem_required _ _ _).mp hp
@@ -1927,7 +1936,7 @@ private theorem stripe_except_longest {k : Nat} {board : Board} (shape : StripeI
 
 theorem cyclicBoard_except_longest (k : Nat) (p : Pair) (hp : p ∈ required (4*k+3)) :
     p ∈ edges (cyclicBoard k) ∨ p ∈ longestPairs k :=
-  stripe_except_longest (stripeInterior_cyclic k) p hp
+  stripe_except_longest (contacts_of_interior (stripeInterior_cyclic k)) p hp
 
 /-- In each pair of mirror-image columns, every color has a representative. -/
 theorem cyclicBoard_column_pair (k a j : Nat) (ha : a < 4*k+3) (hj : j ≤ k) :
@@ -1995,13 +2004,13 @@ theorem cyclicBoard_multiplicities (k : Nat) :
   · rw [sum_colorCount _ _ (fun r hr c hc => ((cyclicBoard_rows k r hr).2 c hc).2),cyclicBoard_area]
     simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_one,Nat.mul_assoc]; omega
 
-private theorem stripe_long_seam {k : Nat} {board : Board} (shape : StripeInterior k board)
+private theorem stripe_long_seam {k : Nat} {board : Board} (shape : StripeContacts k board)
     (a : Nat) (ha : a < 2*k+1) :
     edge (a+1) ((a+(2*k+1))%(4*k+3)+1) ⊆ edges board := by
   obtain ⟨y,hy,uy,y0⟩ := stripe_row_inv k (a+1) (by omega)
   have pos : 0 < y := by omega
-  have p := shape y (k+1) hy (by omega) (Or.inl pos)
-  have q := shape y k hy (by omega) (Or.inl pos)
+  have link := shape y (k+1) y k hy (by omega) hy (by omega) (Or.inl pos) (Or.inl pos)
+    (Or.inl ⟨rfl,Or.inr rfl⟩)
   have mid : stripeHalf k k = k := by simp [stripeHalf,stripeZigzag]
   have c : stripeColumnIndex k k = k := by simp [stripeColumnIndex,mid]
   have d : stripeColumnIndex k (k+1) = 2*k+1 := by
@@ -2009,11 +2018,9 @@ private theorem stripe_long_seam {k : Nat} {board : Board} (shape : StripeInteri
   have mod1 : (a+1+2*(2*k+1))%(4*k+3)=a := by
     rw [show a+1+2*(2*k+1)=a+(4*k+3) by omega,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
   have mod2 : a+1+2*k=a+(2*k+1) := by omega
-  simp only [stripeLabel,uy,c,d,mod1,mod2] at p q
-  apply contact_of_adjacent_entries p q
-  simp [stripePoint,adjacent,show 2*k+1-(k+1)=k by omega,show 2*k+1-k=k+1 by omega]
+  simpa only [stripeLabel,uy,c,d,mod1,mod2] using link
 
-private theorem stripe_long_vertical {k : Nat} {b : Board} (shape : StripeInterior k b) (a : Nat) (lo : 2*k+2 ≤ a) (hi : a < 4*k+3)
+private theorem stripe_long_vertical {k : Nat} {b : Board} (shape : StripeContacts k b) (a : Nat) (lo : 2*k+2 ≤ a) (hi : a < 4*k+3)
     (even : a%2=0) :
     edge (a+1) ((a+(2*k+1))%(4*k+3)+1) ⊆ edges b := by
   obtain ⟨j,hj,eq⟩ := stripe_half_inv k (a/2-(k+1)) (by omega)
@@ -2046,7 +2053,7 @@ theorem repairPairs_disjoint (k : Nat) {p q : Pair} (hp : p ∈ repairPairs k)
   · have diff : i ≠ j := by rintro rfl; exact ne rfl
     dsimp; omega
 
-private theorem stripe_except_matching {k : Nat} {b : Board} (shape : StripeInterior k b) (p : Pair) (hp : p ∈ required (4*k+3)) :
+private theorem stripe_except_matching {k : Nat} {b : Board} (shape : StripeContacts k b) (p : Pair) (hp : p ∈ required (4*k+3)) :
     p ∈ edges b ∨ p ∈ repairPairs k := by
   rcases stripe_except_longest shape p hp with h|h
   · exact Or.inl h
@@ -2076,7 +2083,7 @@ private theorem stripe_except_matching {k : Nat} {b : Board} (shape : StripeInte
 
 theorem cyclicBoard_except_matching (k : Nat) (p : Pair) (hp : p ∈ required (4*k+3)) :
     p ∈ edges (cyclicBoard k) ∨ p ∈ repairPairs k :=
-  stripe_except_matching (stripeInterior_cyclic k) p hp
+  stripe_except_matching (contacts_of_interior (stripeInterior_cyclic k)) p hp
 
 /-- The last row replaces the corner strip by the partners of the colors
 immediately above it. The index zero supplies the exceptional pair. -/
@@ -2106,22 +2113,9 @@ private theorem square_interior (k : Nat) : StripeInterior k (cyclicSquare k) :=
   intro y x yb xb used
   rw [square_entry _ _ _ yb xb,squareLabel,if_neg (by omega)]
 
-private theorem square_repairs (k : Nat) (p : Pair) (hp : p ∈ repairPairs k) :
-    p ∈ edges (cyclicSquare k) := by
-  have see (v : Nat) (hv : v ≤ k) :
-      edge (if v=0 then 4*k+3 else 2*v) (2*v+2*k+2) ⊆ edges (cyclicSquare k) := by
-    obtain ⟨x,hx,hv'⟩ := stripe_half_inv k v hv
-    have up := square_entry k 0 x (by omega) (by omega)
-    have down := square_entry k 1 x (by omega) (by omega)
-    have top : squareLabel k 0 x = (if v=0 then 4*k+3 else 2*v) := by simp [squareLabel,hx,hv']
-    have base : stripeRowOffset k 1 = 2*k+1 := by simp [stripeRowOffset]
-    have bot : squareLabel k 1 x = 2*v+2*k+2 := by
-      simp only [squareLabel,show ¬ (1=0 ∧ x ≤ k) by omega,if_false, stripeLabel,
-        base,stripeColumnIndex,if_pos hx,hv']
-      rw [Nat.mod_eq_of_lt (by omega)]; omega
-    rw [top] at up; rw [bot] at down
-    apply contact_of_adjacent_entries up down
-    simp [stripePoint,adjacent,show 2*k+1-1=2*k by omega]
+private theorem covers_repairPairs {k : Nat} {b : Board}
+    (see : ∀ v, v ≤ k → edge (if v=0 then 4*k+3 else 2*v) (2*v+2*k+2) ⊆ edges b)
+    (p : Pair) (hp : p ∈ repairPairs k) : p ∈ edges b := by
   rcases List.mem_cons.mp hp with rfl|h
   · apply see 0 (Nat.zero_le _)
     simp [edge,Nat.min_eq_right (show 2*k+2 ≤ 4*k+3 by omega),
@@ -2130,6 +2124,23 @@ private theorem square_repairs (k : Nat) (p : Pair) (hp : p ∈ repairPairs k) :
     apply see (j+1) (by have := List.mem_range.mp hj; omega)
     simp [edge,show 2*(j+1) ≠ 0 by omega,Nat.min_eq_left (show 2*(j+1) ≤ 2*(j+1)+2*k+2 by omega),
       Nat.max_eq_right (show 2*(j+1) ≤ 2*(j+1)+2*k+2 by omega)]
+
+private theorem square_repairs (k : Nat) (p : Pair) (hp : p ∈ repairPairs k) :
+    p ∈ edges (cyclicSquare k) := by
+  apply covers_repairPairs (p := p) _ hp
+  intro v hv
+  obtain ⟨x,hx,hv'⟩ := stripe_half_inv k v hv
+  have up := square_entry k 0 x (by omega) (by omega)
+  have down := square_entry k 1 x (by omega) (by omega)
+  have top : squareLabel k 0 x = (if v=0 then 4*k+3 else 2*v) := by simp [squareLabel,hx,hv']
+  have base : stripeRowOffset k 1 = 2*k+1 := by simp [stripeRowOffset]
+  have bot : squareLabel k 1 x = 2*v+2*k+2 := by
+    simp only [squareLabel,show ¬ (1=0 ∧ x ≤ k) by omega,if_false,stripeLabel,
+      base,stripeColumnIndex,if_pos hx,hv']
+    rw [Nat.mod_eq_of_lt (by omega)]; omega
+  rw [top] at up; rw [bot] at down
+  apply contact_of_adjacent_entries up down
+  simp [stripePoint,adjacent,show 2*k+1-1=2*k by omega]
 
 private theorem square_rows (k : Nat) : ∀ r ∈ cyclicSquare k, ∀ c ∈ r, 0 < c ∧ c ≤ 4*k+3 := by
   intro r hr c hc
@@ -2153,19 +2164,20 @@ theorem cyclicSquare_solves (k : Nat) : Solves (4*k+3) (cyclicSquare k) := by
   · intro r hr e; have h := dims.2 r hr; simp [e] at h
   · exact fun r hr c hc => Nat.ne_of_gt (square_rows k r hr c hc).1
   · intro p hp
-    exact (stripe_except_matching (square_interior k) p hp).elim id (square_repairs k p)
+    exact (stripe_except_matching (contacts_of_interior (square_interior k)) p hp).elim id (square_repairs k p)
+
+private theorem area_full_rows (b : Board) (w : Nat) (dim : ∀ r ∈ b, r.length = w)
+    (pos : ∀ r ∈ b, ∀ c ∈ r, c ≠ 0) : area b = b.length*w := by
+  induction b with
+  | nil => simp [area]
+  | cons r rs ih =>
+    rw [area,cells_nonzero (pos r (by simp)),dim r (by simp),
+      ih (fun s hs => dim s (by simp [hs])) (fun s hs => pos s (by simp [hs])),
+      List.length_cons]
+    exact (Nat.add_comm _ _).trans (Nat.succ_mul rs.length w).symm
 
 theorem cyclicSquare_area (k : Nat) : area (cyclicSquare k) = (2*k+2)*(2*k+2) := by
-  have sum (b : Board) (dim : ∀ r ∈ b, r.length = 2*k+2)
-      (pos : ∀ r ∈ b, ∀ c ∈ r, c ≠ 0) : area b = b.length*(2*k+2) := by
-    induction b with
-    | nil => simp [area]
-    | cons r rs ih =>
-      rw [area,cells_nonzero (pos r (by simp)),dim r (by simp),
-        ih (fun s hs => dim s (by simp [hs])) (fun s hs => pos s (by simp [hs])),
-        List.length_cons]
-      exact (Nat.add_comm _ _).trans (Nat.succ_mul rs.length (2*k+2)).symm
-  rw [sum _ (cyclicSquare_dimensions k).2 (fun r hr c hc => Nat.ne_of_gt (square_rows k r hr c hc).1),
+  rw [area_full_rows _ _ (cyclicSquare_dimensions k).2 (fun r hr c hc => Nat.ne_of_gt (square_rows k r hr c hc).1),
     (cyclicSquare_dimensions k).1]
 
 /-- The even square uses exactly k cells more than the general lower bound. -/
@@ -2177,6 +2189,387 @@ theorem uniform_bounds (k : Nat) : target k ≤ a (4*k+3) ∧ a (4*k+3) ≤ targ
   refine ⟨sv ▸ lower_bound k v hv,?_⟩
   simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_assoc,Nat.mul_left_comm k 2 k] at upper ⊢
   omega
+
+private def seamSlot (k x y : Nat) : Prop := x = k+1 ∧ y%2 = 1 ∧ y < k
+private def rimSlot (k x y : Nat) : Prop :=
+  y = 2*k+1 ∧ k+2 ≤ x ∧ x ≤ 2*k ∧ (x-k)%2 = 0
+
+private instance (k x y : Nat) : Decidable (seamSlot k x y) := by unfold seamSlot; infer_instance
+private instance (k x y : Nat) : Decidable (rimSlot k x y) := by unfold rimSlot; infer_instance
+
+private def tradeLabel (k y x : Nat) : Nat :=
+  if seamSlot k x y then 2*k+3+y
+  else if rimSlot k x y then 3*k+3-x
+  else if y=0 ∧ x≤k ∧ 0 < stripeHalf k x ∧ 2*stripeHalf k x ≤ k then 0
+  else squareLabel k y x
+
+/-- Each swap transfers a required pair off the boundary. The vacated cells
+are zeroes in the final row. -/
+def tradedBoard (k : Nat) : Board :=
+  (List.range (2*k+2)).map fun y =>
+    (List.range (2*k+2)).map fun x => tradeLabel k (2*k+1-y) (2*k+1-x)
+
+private theorem trade_entry (k y x : Nat) (hy : y < 2*k+2) (hx : x < 2*k+2) :
+    entry (tradedBoard k) (stripePoint k y x) = some (tradeLabel k y x) := by
+  simp [entry,tradedBoard,stripePoint,List.getElem?_map,List.getElem?_range (by omega : 2*k+1-y < 2*k+2),
+    List.getElem?_range (by omega : 2*k+1-x < 2*k+2),show 2*k+1-(2*k+1-y)=y by omega,
+    show 2*k+1-(2*k+1-x)=x by omega]
+
+private theorem trade_link (k y x z w : Nat) (yb : y < 2*k+2) (xb : x < 2*k+2)
+    (zb : z < 2*k+2) (wb : w < 2*k+2) (adj : stepGrid x y w z) :
+    edge (tradeLabel k y x) (tradeLabel k z w) ⊆ edges (tradedBoard k) := by
+  apply contact_of_adjacent_entries (trade_entry _ _ _ yb xb) (trade_entry _ _ _ zb wb)
+  simp only [stripePoint,adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq]
+  unfold stepGrid at adj; omega
+
+private theorem trade_regular (k y x : Nat) (inside : 0<y ∨ k<x)
+    (hs : ¬seamSlot k x y) (hr : ¬rimSlot k x y) :
+    tradeLabel k y x = stripeLabel k y x := by
+  simp [tradeLabel,hs,hr,show ¬(y=0 ∧ x≤k) by omega,squareLabel]
+  omega
+
+private theorem stripe_at_sum (k y x u v : Nat) (r : stripeRowOffset k y = u)
+    (c : stripeColumnIndex k x = v) (cap : u+2*v < (4*k+3)+(4*k+3)) :
+    stripeLabel k y x = (if u+2*v < 4*k+3 then u+2*v else u+2*v-(4*k+3))+1 := by
+  simp only [stripeLabel,r,c]
+  split
+  · rename_i h; rw [Nat.mod_eq_of_lt h]
+  · rw [Nat.mod_eq_sub_mod (by omega),Nat.mod_eq_of_lt (by omega)]
+
+private theorem offset_even (k y : Nat) (h : y%2=0) : stripeRowOffset k y = y := by simp [stripeRowOffset,h]
+private theorem offset_odd (k y : Nat) (h : y%2=1) : stripeRowOffset k y = 2*k+2-y := by
+  simp [stripeRowOffset,show y%2 ≠ 0 by omega]
+
+private theorem seam_columns (k : Nat) (hk : 0 < k) :
+    stripeColumnIndex k k = k ∧ stripeColumnIndex k (k+1) = 2*k+1 ∧
+    stripeColumnIndex k (k+2) = k+1 ∧ stripeColumnIndex k (k-1) = 0 := by
+  have p : stripeHalf k k = k := by simp [stripeHalf,stripeZigzag]
+  have q : stripeHalf k (k-1) = 0 := by
+    simp [stripeHalf,stripeZigzag,show k-(k-1)=1 by omega]
+  simp only [stripeColumnIndex,if_pos (Nat.le_refl k),if_neg (show ¬k+1≤k by omega),
+    if_neg (show ¬k+2≤k by omega),if_pos (show k-1≤k by omega),
+    show 2*k+1-(k+1)=k by omega,show 2*k+1-(k+2)=k-1 by omega,p,q]
+  clear p q hk
+  simp only [true_and,and_true]
+  omega
+
+private theorem rim_columns (k t : Nat) (positive : 0 < t) (low : 2*t ≤ k) :
+    stripeColumnIndex k (k+2*t) = k+t ∧ stripeColumnIndex k (k+2*t-1) = 2*k+2-t ∧
+    stripeColumnIndex k (k+2*t+1) = 2*k+1-t := by
+  have a : ¬k+2*t ≤ k := by omega
+  have b : ¬k+2*t-1 ≤ k := by omega
+  have c : ¬k+2*t+1 ≤ k := by omega
+  simp only [stripeColumnIndex,if_neg a,if_neg b,if_neg c,stripeHalf,stripeZigzag]
+  split <;> split <;> split <;> omega
+
+private theorem swap_values (k t : Nat) (ht : 0<t) (hk : 2*t≤k) :
+    tradeLabel k (2*t-1) (k+1) = 2*k+2+2*t ∧
+    tradeLabel k (2*k+1) (k+2*t) = 2*k+3-2*t ∧
+    stripeLabel k (2*t-1) (k+1) = 2*k+3-2*t ∧
+    stripeLabel k (2*k+1) (k+2*t) = 2*k+2+2*t := by
+  obtain ⟨_,sc,_,_⟩ := seam_columns k (by omega)
+  obtain ⟨rc,_,_⟩ := rim_columns k t ht hk
+  refine ⟨?_,?_,?_,?_⟩
+  · rw [tradeLabel,if_pos (show seamSlot k (k+1) (2*t-1) by unfold seamSlot; omega)]
+    omega
+  · rw [tradeLabel,if_neg (show ¬seamSlot k (k+2*t) (2*k+1) by unfold seamSlot; omega),
+      if_pos (show rimSlot k (k+2*t) (2*k+1) by unfold rimSlot; omega)]
+    omega
+  · rw [stripe_at_sum _ _ _ _ _ (offset_odd _ _ (by omega)) sc (by omega)]
+    split <;> omega
+  · rw [stripe_at_sum _ _ _ _ _ (offset_odd _ _ (by omega)) rc (by omega)]
+    split <;> omega
+
+/-- The three common neighbors have identical raw sums even before reduction
+modulo the number of colors. Left and right exchange places. -/
+private theorem swap_neighbors (k t : Nat) (ht : 0<t) (hk : 2*t≤k) :
+    stripeLabel k (2*t-1) k = stripeLabel k (2*k+1) (k+2*t+1) ∧
+    stripeLabel k (2*t-1) (k+2) = stripeLabel k (2*k+1) (k+2*t-1) ∧
+    stripeLabel k (2*t-2) (k+1) = stripeLabel k (2*k) (k+2*t) := by
+  obtain ⟨sl,sc,sr,_⟩ := seam_columns k (by omega)
+  obtain ⟨rc,rl,rr⟩ := rim_columns k t ht hk
+  have so := offset_odd k (2*t-1) (by omega)
+  have ro := offset_odd k (2*k+1) (by omega)
+  have sa := offset_even k (2*t-2) (by omega)
+  have ra := offset_even k (2*k) (by omega)
+  refine ⟨?_,?_,?_⟩ <;> unfold stripeLabel <;>
+    apply congrArg (fun w : Nat => w%(4*k+3)+1) <;>
+    simp only [sl,sc,sr,rc,rl,rr,so,ro,sa,ra] <;> omega
+
+private theorem fourth_neighbor (k t : Nat) (ht : 0<t) (hk : 2*t≤k) :
+    stripeLabel k (2*t) (k+1) = 2*t ∧
+    stripeLabel k (2*k+2-2*t) (k-1) = 2*k+3-2*t ∧
+    stripeLabel k (2*k+3-2*t) (k-1) = 2*t := by
+  obtain ⟨_,sc,_,zero⟩ := seam_columns k (by omega)
+  refine ⟨?_,?_,?_⟩
+  · rw [stripe_at_sum _ _ _ _ _ (offset_even _ _ (by omega)) sc (by omega)]
+    split <;> omega
+  · rw [stripe_at_sum _ _ _ _ _ (offset_even _ _ (by omega)) zero (by omega)]
+    split <;> omega
+  · rw [stripe_at_sum _ _ _ _ _ (offset_odd _ _ (by omega)) zero (by omega)]
+    split <;> omega
+
+private theorem regular_neighbor (k t x y : Nat) (ht : 0<t) (hk : 2*t≤k)
+    (adj : stepGrid (k+1) (2*t-1) x y ∨ stepGrid (k+2*t) (2*k+1) x y) :
+    tradeLabel k y x = stripeLabel k y x := by
+  unfold stepGrid at adj
+  apply trade_regular
+  · omega
+  · unfold seamSlot; omega
+  · unfold rimSlot; omega
+
+private theorem swapped_links (k t : Nat) (ht : 0<t) (hk : 2*t≤k) :
+    (∀ x y, x < 2*k+2 → y < 2*k+2 → stepGrid (k+1) (2*t-1) x y →
+      edge (2*k+2+2*t) (stripeLabel k y x) ⊆ edges (tradedBoard k)) ∧
+    (∀ x y, x < 2*k+2 → y < 2*k+2 → stepGrid (k+2*t) (2*k+1) x y →
+      edge (2*k+3-2*t) (stripeLabel k y x) ⊆ edges (tradedBoard k)) := by
+  have vals := swap_values k t ht hk
+  constructor <;> intro x y xb yb adj
+  · simpa only [vals.1,regular_neighbor k t x y ht hk (Or.inl adj)] using
+      trade_link k (2*t-1) (k+1) y x (by omega) (by omega) yb xb adj
+  · simpa only [vals.2.1,regular_neighbor k t x y ht hk (Or.inr adj)] using
+      trade_link k (2*k+1) (k+2*t) y x (by omega) (by omega) yb xb adj
+
+private theorem fourth_contact (k t : Nat) (ht : 0<t) (hk : 2*t≤k) :
+    edge (2*k+3-2*t) (2*t) ⊆ edges (tradedBoard k) := by
+  have reg (y : Nat) (hy : 0<y) : tradeLabel k y (k-1) = stripeLabel k y (k-1) := by
+    apply trade_regular _ _ _ (Or.inl hy) <;> simp only [seamSlot,rimSlot] <;> omega
+  have vals := fourth_neighbor k t ht hk
+  simpa only [reg _ (by omega : 0<2*k+2-2*t),reg _ (by omega : 0<2*k+3-2*t),
+    vals.2.1,vals.2.2] using trade_link k (2*k+2-2*t) (k-1) (2*k+3-2*t) (k-1)
+      (by omega) (by omega) (by omega) (by omega) (by unfold stepGrid; omega)
+
+private theorem old_seam_links (k t x y : Nat) (ht : 0<t) (hk : 2*t≤k)
+    (adj : stepGrid (k+1) (2*t-1) x y) :
+    edge (stripeLabel k (2*t-1) (k+1)) (stripeLabel k y x) ⊆ edges (tradedBoard k) := by
+  have send := (swapped_links k t ht hk).2
+  obtain ⟨left,right,up⟩ := swap_neighbors k t ht hk
+  rw [(swap_values k t ht hk).2.2.1]
+  unfold stepGrid at adj
+  have cases : (y=2*t-1 ∧ x=k) ∨ (y=2*t-1 ∧ x=k+2) ∨
+      (y=2*t-2 ∧ x=k+1) ∨ (y=2*t ∧ x=k+1) := by omega
+  rcases cases with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+  · rw [left]; apply send <;> first | omega | (unfold stepGrid; omega)
+  · rw [right]; apply send <;> first | omega | (unfold stepGrid; omega)
+  · rw [up]; apply send <;> first | omega | (unfold stepGrid; omega)
+  · rw [(fourth_neighbor k t ht hk).1]; exact fourth_contact k t ht hk
+
+private theorem old_rim_links (k t x y : Nat) (ht : 0<t) (hk : 2*t≤k)
+    (yb : y<2*k+2) (adj : stepGrid (k+2*t) (2*k+1) x y) :
+    edge (stripeLabel k (2*k+1) (k+2*t)) (stripeLabel k y x) ⊆ edges (tradedBoard k) := by
+  have send := (swapped_links k t ht hk).1
+  obtain ⟨left,right,up⟩ := swap_neighbors k t ht hk
+  rw [(swap_values k t ht hk).2.2.2]
+  unfold stepGrid at adj
+  have cases : (y=2*k+1 ∧ x=k+2*t+1) ∨ (y=2*k+1 ∧ x=k+2*t-1) ∨
+      (y=2*k ∧ x=k+2*t) := by omega
+  rcases cases with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+  · rw [←left]; apply send <;> first | omega | (unfold stepGrid; omega)
+  · rw [←right]; apply send <;> first | omega | (unfold stepGrid; omega)
+  · rw [←up]; apply send <;> first | omega | (unfold stepGrid; omega)
+
+private theorem trade_contacts (k : Nat) : StripeContacts k (tradedBoard k) := by
+  have moved (x y w z : Nat) (zb : z<2*k+2) (adj : stepGrid x y w z)
+      (slot : seamSlot k x y ∨ rimSlot k x y) :
+      edge (stripeLabel k y x) (stripeLabel k z w) ⊆ edges (tradedBoard k) := by
+    rcases slot with ⟨rfl,odd,low⟩ | ⟨rfl,lo,hi,even⟩
+    · let t := (y+1)/2
+      have h : y=2*t-1 := by dsimp [t]; omega
+      rw [h] at adj ⊢
+      exact old_seam_links k t w z (by dsimp [t]; omega) (by dsimp [t]; omega) adj
+    · let t := (x-k)/2
+      have h : x=k+2*t := by dsimp [t]; omega
+      rw [h] at adj ⊢
+      exact old_rim_links k t w z (by dsimp [t]; omega) (by dsimp [t]; omega) zb adj
+  intro y x z w yb xb zb wb py pz adj
+  by_cases p : seamSlot k x y ∨ rimSlot k x y
+  · exact moved x y w z zb adj p
+  by_cases q : seamSlot k w z ∨ rimSlot k w z
+  · rw [edge_comm]; exact moved w z x y yb (by unfold stepGrid at *; omega) q
+  simpa only [trade_regular k y x py (fun h => p (.inl h)) (fun h => p (.inr h)),
+    trade_regular k z w pz (fun h => q (.inl h)) (fun h => q (.inr h))] using
+    trade_link k y x z w yb xb zb wb adj
+
+private theorem traded_repair (k v : Nat) (hv : v≤k) :
+    edge (if v=0 then 4*k+3 else 2*v) (2*v+2*k+2) ⊆ edges (tradedBoard k) := by
+  by_cases swapped : 0<v ∧ 2*v≤k
+  · obtain ⟨ht,hk⟩ := swapped
+    have link := (swapped_links k v ht hk).1 (k+1) (2*v) (by omega) (by omega)
+      (by unfold stepGrid; omega)
+    rw [(fourth_neighbor k v ht hk).1,edge_comm] at link
+    simpa only [if_neg (show v≠0 by omega),show 2*v+2*k+2=2*k+2+2*v by omega] using link
+  · obtain ⟨x,hx,eq⟩ := stripe_half_inv k v hv
+    have top : tradeLabel k 0 x = (if v=0 then 4*k+3 else 2*v) := by
+      simp [tradeLabel,seamSlot,rimSlot,squareLabel,hx,eq,swapped,show x≠k+1 by omega]
+    have bot : tradeLabel k 1 x = 2*v+2*k+2 := by
+      rw [trade_regular _ _ _ (Or.inl (by decide)) (by unfold seamSlot; omega)
+        (by unfold rimSlot; omega)]
+      have row : stripeRowOffset k 1 = 2*k+1 := by simp [stripeRowOffset]
+      simp only [stripeLabel,row,stripeColumnIndex,if_pos hx,eq]
+      rw [Nat.mod_eq_of_lt (by omega)]; omega
+    simpa only [top,bot] using trade_link k 0 x 1 x (by omega) (by omega)
+      (by omega) (by omega) (Or.inr ⟨rfl,Or.inl rfl⟩)
+
+/-- Every required pair occurs after deleting the low-index boundary cells
+and interchanging the associated pairs of interior and boundary labels. -/
+theorem tradedBoard_covers (k : Nat) : ∀ p ∈ required (4*k+3), p ∈ edges (tradedBoard k) := by
+  intro p hp
+  rcases stripe_except_matching (trade_contacts k) p hp with done|repair
+  · exact done
+  exact covers_repairPairs (traded_repair k) p repair
+
+private theorem trade_label_bounds (k y x : Nat) :
+    tradeLabel k y x ≤ 4*k+3 ∧
+    (tradeLabel k y x = 0 ↔ y=0 ∧ x≤k ∧ 0<stripeHalf k x ∧ 2*stripeHalf k x≤k) := by
+  have half : stripeHalf k x ≤ k := by unfold stripeHalf; omega
+  have square : 0<squareLabel k y x ∧ squareLabel k y x ≤ 4*k+3 := by
+    unfold squareLabel
+    split
+    · dsimp only; split <;> omega
+    · unfold stripeLabel
+      have := Nat.mod_lt (stripeRowOffset k y+2*stripeColumnIndex k x) (by omega : 0<4*k+3)
+      omega
+  unfold tradeLabel seamSlot rimSlot
+  split <;> (try split) <;> (try split) <;> omega
+
+private def tradeRow (k i : Nat) : Row :=
+  (List.range (2*k+2)).map fun j => tradeLabel k (2*k+1-i) (2*k+1-j)
+
+private def tradeBody (k : Nat) : Board := (List.range (2*k+1)).map (tradeRow k)
+
+private theorem traded_split (k : Nat) :
+    tradedBoard k = tradeBody k ++ [tradeRow k (2*k+1)] := by
+  change (List.range ((2*k+1)+1)).map (tradeRow k) = _
+  simp [List.range_succ,tradeBody]
+
+private theorem trade_body_rows (k : Nat) {r : Row} (hr : r ∈ tradeBody k) :
+    r.length = 2*k+2 ∧ ∀ c ∈ r, c ≠ 0 := by
+  obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hr
+  have bound := List.mem_range.mp hi
+  refine ⟨by simp [tradeRow],?_⟩
+  intro c hc
+  obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+  have h := (trade_label_bounds k (2*k+1-i) (2*k+1-j)).2
+  omega
+
+private theorem connected_append_row {b : Board} {r : Row} (body : Connected b)
+    (support : ∀ p ∈ rowSitesFrom r 0 b.length, ∃ q ∈ sites b, adjacent p q = true) :
+    Connected (b++[r]) := by
+  have join (xs seen : List Point) (h : ∀ p ∈ xs, ∃ q ∈ seen, adjacent p q = true) :
+      attaches seen xs = true := by
+    induction xs generalizing seen with
+    | nil => rfl
+    | cons p xs ih =>
+      exact Bool.and_eq_true_iff.mpr ⟨List.any_eq_true.mpr (h p (by simp)),
+        ih _ (fun z hz => by obtain ⟨q,hq,eq⟩ := h z (by simp [hz]); exact ⟨q,by simp [hq],eq⟩)⟩
+  obtain ⟨root,rest,perm,ok⟩ := body
+  let last := rowSitesFrom r 0 b.length
+  have eq : sites (b++[r]) = sites b ++ last := by
+    simp [sites,last,List.zipIdx_append,rowSitesFrom]
+  refine ⟨root,rest++last,eq ▸ perm.append_right last,?_⟩
+  rw [attaches_append,ok]; apply Bool.and_eq_true_iff.mpr
+  refine ⟨rfl,join _ _ ?_⟩
+  intro p hp
+  obtain ⟨q,hq,eq⟩ := support p hp
+  exact ⟨q,by simpa [List.mem_cons,or_comm] using perm.mem_iff.mpr hq,eq⟩
+
+theorem tradedBoard_solves (k : Nat) : Solves (4*k+3) (tradedBoard k) := by
+  refine ⟨?_,?_,tradedBoard_covers k⟩
+  · intro r hr c hc
+    obtain ⟨i,_,rfl⟩ := List.mem_map.mp hr
+    obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+    exact (trade_label_bounds _ _ _).1
+  · rw [traded_split]; apply connected_append_row
+    · apply connected_full_rows
+      · intro eq
+        have len := congrArg List.length eq
+        simp [tradeBody] at len
+      · intro r hr eq; have h := (trade_body_rows k hr).1; simp [eq] at h
+      · exact fun r hr => (trade_body_rows k hr).2
+    · intro p hp
+      obtain ⟨⟨c,j⟩,hj,out⟩ := List.mem_filterMap.mp hp
+      have len := (List.mem_zipIdx' hj).1
+      have jb : j<2*k+2 := by simpa [tradeRow] using len
+      by_cases zero : c=0
+      · simp [zero] at out
+      · have point : (j,(tradeBody k).length) = p := by simpa [zero] using out
+        subst p
+        refine ⟨(j,2*k),?_,by simp [tradeBody,adjacent]⟩
+        apply site_of_entry (c := tradeLabel k (2*k+1-2*k) (2*k+1-j))
+        · simp [entry,tradeBody,tradeRow,List.getElem?_map,
+            List.getElem?_range (by omega : 2*k<2*k+1),List.getElem?_range jb]
+        · have h := (trade_label_bounds k (2*k+1-2*k) (2*k+1-j)).2; omega
+
+/-- Relabel the indices in the final row so that the deleted cells have
+indices 1 through floor(k/2). -/
+private def boundaryIndex (k j : Nat) : Nat :=
+  let x := 2*k+1-j
+  if x≤k then stripeHalf k x else x
+
+private theorem boundary_perm (k : Nat) :
+    (List.range (2*k+2)).Perm ((List.range (2*k+2)).map (boundaryIndex k)) := by
+  obtain ⟨extra,perm⟩ := perm_append_excess (xs := List.range (2*k+2))
+    (ys := (List.range (2*k+2)).map (boundaryIndex k)) List.nodup_range (by
+      intro v hv
+      have vb := List.mem_range.mp hv
+      apply List.mem_map.mpr
+      by_cases small : v≤k
+      · obtain ⟨x,hx,eq⟩ := stripe_half_inv k v small
+        refine ⟨2*k+1-x,List.mem_range.mpr (by omega),?_⟩
+        simp [boundaryIndex,show 2*k+1-(2*k+1-x)=x by omega,hx,eq]
+      · refine ⟨2*k+1-v,List.mem_range.mpr (by omega),?_⟩
+        simp [boundaryIndex,show 2*k+1-(2*k+1-v)=v by omega,small])
+  have len := perm.length_eq
+  simp only [List.length_append,List.length_map,List.length_range] at len
+  have nil : extra=[] := List.length_eq_zero_iff.mp (by omega)
+  simpa [nil] using perm
+
+private theorem positive_interval_count (n q : Nat) :
+    (List.range n).countP (fun j => decide (0<j ∧ j≤q)) = min (n-1) q := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [List.range_succ,List.countP_append,List.countP_singleton,ih]
+    simp only [decide_eq_true_eq]
+    split <;> omega
+
+private theorem boundary_cells (k : Nat) : cells (tradeRow k (2*k+1)) + k/2 = 2*k+2 := by
+  let cut := fun v : Nat => decide (0<v ∧ v≤k/2)
+  have zeros : (tradeRow k (2*k+1)).countP (fun c => c==0) = k/2 := by
+    simp only [tradeRow,List.countP_map,Nat.sub_self]
+    calc
+      _ = (List.range (2*k+2)).countP (cut ∘ boundaryIndex k) := by
+        apply List.countP_congr
+        intro j hj
+        simp only [Function.comp_apply,beq_iff_eq,cut,decide_eq_true_eq]
+        rw [(trade_label_bounds k 0 (2*k+1-j)).2]
+        dsimp only [boundaryIndex]; split <;> omega
+      _ = ((List.range (2*k+2)).map (boundaryIndex k)).countP cut := List.countP_map.symm
+      _ = (List.range (2*k+2)).countP cut := ((boundary_perm k).countP_eq cut).symm
+      _ = k/2 := (positive_interval_count _ _).trans (by omega)
+  have count (r : Row) : cells r + r.countP (fun c => c==0) = r.length := by
+    induction r with
+    | nil => rfl
+    | cons c r ih =>
+      rw [cells,List.countP_cons,List.length_cons]
+      by_cases h : c=0 <;> simp [h] <;> omega
+  have total := count (tradeRow k (2*k+1))
+  rw [zeros] at total
+  simpa only [tradeRow,List.length_map,List.length_range] using total
+
+theorem tradedBoard_area (k : Nat) : area (tradedBoard k) = target k + (k+1)/2 := by
+  rw [traded_split,area_append,area_full_rows (tradeBody k) (2*k+2)
+    (fun _ h => (trade_body_rows k h).1) (fun _ h => (trade_body_rows k h).2)]
+  have boundary := boundary_cells k
+  simp only [tradeBody,List.length_map,List.length_range,area,target,
+    Nat.add_mul,Nat.mul_add,Nat.mul_assoc,Nat.mul_left_comm k 2 k] at *
+  omega
+
+/-- Simultaneous exchanges on an even square remove floor(k/2) cells. -/
+theorem traded_bounds (k : Nat) :
+    target k ≤ a (4*k+3) ∧ a (4*k+3) ≤ target k + (k+1)/2 := by
+  refine ⟨(uniform_bounds k).1,?_⟩
+  simpa only [tradedBoard_area] using (minimum_a (n := 4*k+3) (by omega)).2 _ (tradedBoard_solves k)
 
 /-- An oriented grid edge carrying prescribed unsigned labels. -/
 structure Contact (b : Board) (a d : Nat) where
@@ -3156,6 +3549,7 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms dimensions35
 #print axioms cyclicSquare_solves
 #print axioms uniform_bounds
+#print axioms traded_bounds
 #print axioms cyclicBoard_except_matching
 #print axioms cyclicBoard_except_longest
 #print axioms cyclicBoard_connected
