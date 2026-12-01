@@ -2787,6 +2787,239 @@ structure Contact (b : Board) (a d : Nat) where
   stopEntry : entry b stop = some d
   neighbors : adjacent start stop = true
 
+/-- In the ordinary rectangle both vertical contacts carry the same ordered
+colors. Their columns lie on opposite sides of the seam. -/
+theorem ordinary_repeated_contacts (k i : Nat) (hi : i<k) (s : Bool) :
+    ∃ e f : Contact (ordinaryBoard k) (groupColor i s) (groupColor (2*k-i) (!s)),
+      e.start.1 ≠ f.start.1 ∧ e.start.2=2*i ∧ f.start.2=2*(k-i)-1 ∧
+      e.stop=(e.start.1,e.start.2+1) ∧ f.stop=(f.start.1,f.start.2+1) := by
+  let j := 2*(k-i)-1
+  have q : stripeZigzag k 1 = k := by simp [stripeZigzag]
+  have atZero : stripeZigzag k 0 = 0 := by simp [stripeZigzag]
+  have first : ordinaryGroup k (2*i) 0 = i := by
+    rw [ordinaryGroup,atZero,Nat.add_zero,stripeZigzag,if_pos (show 2*i%2=0 by omega)]
+    rw [Nat.mod_eq_of_lt (by omega)]; omega
+  have second : ordinaryGroup k (2*i+1) 0 = 2*k-i := by
+    rw [ordinaryGroup,atZero,Nat.add_zero,stripeZigzag,if_neg (show ¬(2*i+1)%2=0 by omega)]
+    rw [Nat.mod_eq_of_lt (by omega)]; omega
+  have third : ordinaryGroup k j 1 = i := by
+    rw [ordinaryGroup,q,stripeZigzag,if_neg (show ¬j%2=0 by dsimp [j]; omega)]
+    rw [show 2*k-j/2+k=i+(2*k+1) by dsimp [j]; omega,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+  have fourth : ordinaryGroup k (j+1) 1 = 2*k-i := by
+    rw [ordinaryGroup,q,stripeZigzag,if_pos (show (j+1)%2=0 by dsimp [j]; omega)]
+    rw [Nat.mod_eq_of_lt (by dsimp [j]; omega)]; dsimp [j]; omega
+  have signs : ordinarySign (2*i) s=s ∧ ordinarySign (2*i+1) s=(!s) ∧
+      ordinarySign j (!s)=s ∧ ordinarySign (j+1) (!s)=(!s) := by
+    cases s <;> simp [ordinarySign,show ¬2*i%2=1 by omega,show (2*i+1)%2=1 by omega,
+      show j%2=1 by dsimp [j]; omega,show ¬(j+1)%2=1 by dsimp [j]; omega]
+  let e : Contact (ordinaryBoard k) (groupColor i s) (groupColor (2*k-i) (!s)) :=
+    ⟨ordinaryPoint k (2*i) 0 s,ordinaryPoint k (2*i+1) 0 s,
+      by simpa only [first,signs.1] using ordinary_entry k (2*i) 0 s (by omega) (by omega),
+      by simpa only [second,signs.2.1] using ordinary_entry k (2*i+1) 0 s (by omega) (by omega),
+      ordinary_adjacent _ _ _ _ _ _ (by omega) (by omega) (Or.inr ⟨rfl,Or.inl rfl⟩)⟩
+  let f : Contact (ordinaryBoard k) (groupColor i s) (groupColor (2*k-i) (!s)) :=
+    ⟨ordinaryPoint k j 1 (!s),ordinaryPoint k (j+1) 1 (!s),
+      by simpa only [third,signs.2.2.1] using ordinary_entry k j 1 (!s) (by dsimp [j]; omega) (by omega),
+      by simpa only [fourth,signs.2.2.2] using ordinary_entry k (j+1) 1 (!s) (by dsimp [j]; omega) (by omega),
+      ordinary_adjacent _ _ _ _ _ _ (by omega) (by omega) (Or.inr ⟨rfl,Or.inl rfl⟩)⟩
+  refine ⟨e,f,?_,rfl,rfl,rfl,rfl⟩
+  cases s <;> simp [e,f,ordinaryPoint] <;> omega
+
+/-- Every ordinary color except the middle two occurs at one end of this
+matching. The indices and the sign uniquely specify its edge. -/
+theorem ordinary_matching_partition (k c : Nat) (hp : 0<c) (hc : c≤4*k+2) :
+    (c=2*k+1 ∨ c=2*k+2) ∨
+    ∃ i s, i<k ∧ (c=groupColor i s ∨ c=groupColor (2*k-i) (!s)) ∧
+      ∀ j t, j<k → (c=groupColor j t ∨ c=groupColor (2*k-j) (!t)) → j=i ∧ t=s := by
+  obtain ⟨v,b,rfl⟩ := groupColor_repr (m := 2*k+1) hp (by omega)
+  have bound := v.isLt
+  rcases Nat.lt_trichotomy v.val k with small|middle|large
+  · right
+    refine ⟨v.val,b,small,Or.inl rfl,?_⟩
+    intro j t lim hit
+    cases b <;> cases t <;> simp [groupColor] at * <;> omega
+  · left; cases b <;> simp [groupColor,middle]
+  · right
+    refine ⟨2*k-v.val,!b,by omega,Or.inr ?_,?_⟩
+    · rw [show 2*k-(2*k-v.val)=v.val by omega]; simp
+    · intro j t lim hit
+      cases b <;> cases t <;> simp [groupColor] at * <;> omega
+
+private theorem two_down_edges {b : Board} {x z a d : Nat} (p : Pair) (hp : p ∈ edge a d)
+    (y w : Nat) (first : entry b (x,y)=some a) (next : entry b (x,y+1)=some d)
+    (later : entry b (z,y+1+w)=some a) (last : entry b (z,y+1+w+1)=some d) :
+    2 ≤ (vertical b).count p := by
+  induction y generalizing b with
+  | zero =>
+    cases b with
+    | nil => simp [entry] at first
+    | cons r rs =>
+      cases rs with
+      | nil => simp [entry] at next
+      | cons t ts =>
+        have h := column_down_edge (r:=r) (s:=t) (i:=x)
+          (by simpa [entry] using first : r[x]?=some a)
+          (by simpa [entry] using next : t[x]?=some d) hp
+        have h' := down_edge (b:=t::ts) (x:=z) (y:=w)
+          (by simpa [entry,Nat.add_comm 1 w] using later : entry (t::ts) (z,w)=some a)
+          (by simpa [entry,Nat.add_comm 1 w] using last : entry (t::ts) (z,w+1)=some d) hp
+        have := List.count_pos_iff.mpr h
+        have := List.count_pos_iff.mpr h'
+        simp only [vertical,List.count_append]; omega
+  | succ y ih =>
+    cases b with
+    | nil => simp [entry] at first
+    | cons r rs =>
+      cases rs with
+      | nil => simp [entry] at first
+      | cons t ts =>
+        have h := ih (b:=t::ts) (by simpa [entry] using first) (by simpa [entry] using next)
+          (by rw [show y+1+1+w=(y+1+w)+1 by omega] at later; simpa [entry] using later)
+          (by rw [show y+1+1+w=(y+1+w)+1 by omega] at last; simpa [entry] using last)
+        simp only [vertical,List.count_append]; omega
+
+/-- The low endpoint is numbered in increasing order. The two colors of
+group k, in the middle, are the only unmatched colors. -/
+def ordinaryMatching (k : Nat) : List Pair :=
+  (List.range (2*k)).map fun j => (j+1,4*k+2-j)
+
+private theorem ordinaryMatching_twice (k : Nat) {p : Pair} (h : p ∈ ordinaryMatching k) :
+    2 ≤ (edges (ordinaryBoard k)).count p := by
+  obtain ⟨j,hj,rfl⟩ := List.mem_map.mp h
+  have jb := List.mem_range.mp hj
+  let s := decide (j%2=1)
+  let a := groupColor (j/2) s
+  let d := groupColor (2*k-j/2) (!s)
+  have first : a=j+1 := by by_cases odd : j%2=1 <;> simp [a,groupColor,s,odd] <;> omega
+  have mem : (a,d) ∈ edge a d := by
+    have lt := groupColor_lt (show j/2 < 2*k-j/2 by omega) s (!s)
+    change a<d at lt
+    simp [edge,show a≠0 by omega,show d≠0 by omega,Nat.min_eq_left (Nat.le_of_lt lt),Nat.max_eq_right (Nat.le_of_lt lt)]
+  obtain ⟨e,f,_,ey,fy,es,fs⟩ := ordinary_repeated_contacts k (j/2) (by omega) s
+  have count (u v : Contact (ordinaryBoard k) a d) (low : u.start.2<v.start.2)
+      (ud : u.stop=(u.start.1,u.start.2+1)) (vd : v.stop=(v.start.1,v.start.2+1)) :
+      2 ≤ (vertical (ordinaryBoard k)).count (a,d) := by
+    let w := v.start.2-(u.start.2+1)
+    have atV : u.start.2+1+w=v.start.2 := by dsimp [w]; omega
+    apply two_down_edges (x:=u.start.1) (z:=v.start.1) (a,d) mem u.start.2 w u.startEntry
+    · simpa only [ud] using u.stopEntry
+    · rw [atV]; exact v.startEntry
+    · rw [atV]; simpa only [vd] using v.stopEntry
+  have two : 2 ≤ (vertical (ordinaryBoard k)).count (a,d) := by
+    by_cases low : e.start.2<f.start.2
+    · exact count e f low es fs
+    · exact count f e (by omega) fs es
+  have second : d=4*k+2-j := by
+    by_cases odd : j%2=1 <;> simp [d,groupColor,s,odd] <;> omega
+  rw [←first,←second,edges,List.count_append]; omega
+
+private theorem ordinary_edge_budget (k : Nat) :
+    (edges (ordinaryBoard k)).length ≤ (required (4*k+2)).length+2*k := by
+  have row : ∀ r ∈ ordinaryBoard k, cells r=2*k+2 := by
+    intro r hr
+    rw [cells_nonzero (fun c h => Nat.ne_of_gt ((ordinary_rows k hr).2 c h).1),(ordinary_rows k hr).1]
+  have heightFull (b : Board) (full : ∀ r ∈ b, cells r=2*k+2) : height b=b.length := by
+    induction b with
+    | nil => rfl
+    | cons r rs ih =>
+      simp only [height,full r (by simp),if_neg (show 2*k+2≠0 by omega),List.length_cons]
+      rw [ih (fun t ht => full t (by simp [ht]))]; omega
+  have h := heightFull _ row
+  have rows : (ordinaryBoard k).length=2*k+1 := by simp [ordinaryBoard]
+  have w : 2*k+2 ≤ width (ordinaryBoard k) := by
+    cases e : ordinaryBoard k with
+    | nil => simp [e] at rows
+    | cons r rs =>
+      have rmem : r ∈ ordinaryBoard k := e ▸ List.mem_cons_self
+      exact (row r rmem) ▸ Nat.le_max_left (cells r) (width rs)
+  have hor := horizontal_bound (ordinaryBoard k)
+  have vert := vertical_bound (ordinaryBoard k)
+  have req := required_length (4*k+2)
+  rw [ordinaryBoard_area] at hor vert
+  simp only [edges,List.length_append,Nat.mul_add,Nat.add_mul,Nat.mul_assoc,Nat.mul_one,Nat.mul_left_comm k 4 k] at *
+  omega
+
+/-- As a multiset, the rectangle has one copy of every required color pair
+plus precisely one extra copy of each edge of the matching. -/
+theorem ordinary_edges_perm (k : Nat) :
+    (edges (ordinaryBoard k)).Perm (required (4*k+2) ++ ordinaryMatching k) := by
+  obtain ⟨extra,allPairs⟩ := perm_append_excess (required_nodup (4*k+2)) (ordinary_covers k)
+  have atMostOne {l : List Pair} (nd : l.Nodup) (p : Pair) : l.count p ≤ 1 := by
+    induction l with
+    | nil => simp
+    | cons q qs ih =>
+      obtain ⟨fresh,rest⟩ := List.nodup_cons.mp nd
+      by_cases eq : q=p
+      · subst q; simp [List.count_cons,List.count_eq_zero.mpr fresh]
+      · have := ih rest; simp [List.count_cons,eq,Ne.symm eq]; omega
+  have inc (p : Pair) (hp : p ∈ ordinaryMatching k) : p ∈ extra := by
+    have pairCount : ((required (4*k+2))++extra).count p = (edges (ordinaryBoard k)).count p :=
+      allPairs.countP_eq (· == p)
+    rw [List.count_append] at pairCount
+    have := atMostOne (required_nodup (4*k+2)) p
+    have := ordinaryMatching_twice k hp
+    exact List.count_pos_iff.mp (by omega)
+  have unique : (ordinaryMatching k).Nodup := by
+    apply List.pairwise_map.mpr
+    exact (List.nodup_range (n:=2*k)).imp (by
+      intro i j ne eq
+      exact ne (by have h := congrArg Prod.fst eq; simp at h; omega))
+  obtain ⟨unused,rest⟩ := perm_append_excess unique inc
+  have len := allPairs.length_eq
+  have other := rest.length_eq
+  have budget := ordinary_edge_budget k
+  simp only [List.length_append,ordinaryMatching,List.length_map,List.length_range] at len other
+  have zero : unused=[] := List.length_eq_zero_iff.mp (by omega)
+  have exactMatch : (ordinaryMatching k).Perm extra := by simpa [zero] using rest
+  exact allPairs.symm.trans (exactMatch.symm.append_left _)
+
+/-- In the list of edge labels, replacing the extra copy of each matched
+pair by contacts from its two endpoints to the new color leaves exactly
+the two middle colors to attach. -/
+def lastColorContacts (k : Nat) : List Pair :=
+  (ordinaryMatching k).flatMap (fun p => [(p.1,4*k+3),(p.2,4*k+3)]) ++
+    [(2*k+1,4*k+3),(2*k+2,4*k+3)]
+
+theorem lastColorContacts_exact (k : Nat) :
+    (required (4*k+2) ++ lastColorContacts k).Perm (required (4*k+3)) := by
+  change (required (4*k+2) ++ _).Perm
+    (required (4*k+2) ++ (List.range (4*k+2)).map (fun j => (j+1,4*k+3)))
+  apply List.Perm.append_left
+  let star := (List.range (4*k+2)).map (fun j => (j+1,4*k+3))
+  have nd : star.Nodup := by
+    apply List.pairwise_map.mpr
+    exact (List.nodup_range (n:=4*k+2)).imp (by
+      intro i j ne eq; exact ne (by have h := congrArg Prod.fst eq; simp at h; omega))
+  have matched (j : Nat) (h : j<2*k) :
+      (j+1,4*k+2-j) ∈ ordinaryMatching k :=
+    List.mem_map.mpr ⟨j,List.mem_range.mpr h,rfl⟩
+  obtain ⟨unused,bag⟩ := perm_append_excess (ys:=lastColorContacts k) nd (by
+    intro p hp
+    obtain ⟨j,hj,rfl⟩ := List.mem_map.mp hp
+    have bound := List.mem_range.mp hj
+    by_cases low : j<2*k
+    · apply List.mem_append_left
+      exact List.mem_flatMap.mpr ⟨_,matched j low,by simp⟩
+    by_cases high : 2*k+2≤j
+    · apply List.mem_append_left
+      exact List.mem_flatMap.mpr ⟨_,matched (4*k+1-j) (by omega),by
+        simp [show 4*k+2-(4*k+1-j)=j+1 by omega]⟩
+    · apply List.mem_append_right
+      have either : j=2*k ∨ j=2*k+1 := by omega
+      rcases either with rfl|rfl <;> simp)
+  have len : (lastColorContacts k).length=4*k+2 := by
+    have twice (xs : List Pair) :
+        (xs.flatMap (fun p => [(p.1,4*k+3),(p.2,4*k+3)])).length=2*xs.length := by
+      induction xs with
+      | nil => rfl
+      | cons a xs ih => simp [ih]; omega
+    simp only [lastColorContacts,List.length_append,twice,ordinaryMatching,List.length_map,List.length_range,
+      List.length_cons,List.length_nil]; omega
+  have same := bag.length_eq
+  simp only [star,List.length_append,List.length_map,List.length_range,len] at same
+  have nil : unused=[] := List.length_eq_zero_iff.mp (by omega)
+  simpa [nil,star] using bag.symm
+
 /-- An unsigned ordinary group is encoded by i+1; m+1 is the singleton. -/
 def signedLabel (m g : Nat) (s : Bool) : Nat :=
   if g = 0 then 0 else if g = m+1 then 2*m+1 else groupColor (g-1) s
@@ -3760,6 +3993,8 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms traded_bounds
 #print axioms conjecture_iff_last_color
 #print axioms ordinary_minimum
+#print axioms ordinary_edges_perm
+#print axioms lastColorContacts_exact
 #print axioms cyclicBoard_except_matching
 #print axioms cyclicBoard_except_longest
 #print axioms cyclicBoard_connected
