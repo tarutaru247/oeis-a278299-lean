@@ -2013,6 +2013,640 @@ theorem target_rectangle_relocations (k : Nat) {b : Board} {x y w h : Nat}
   have := rectangle_rearrangement_bound rect moved holes nd empty cover
   omega
 
+private def insertColor (c : Nat) : List Nat → List Nat
+  | [] => [c]
+  | a::as => if c≤a then c::a::as else a::insertColor c as
+
+private def sortProfile (xs : List Nat) := xs.foldr insertColor []
+
+private theorem sortProfile_perm (xs : List Nat) : (sortProfile xs).Perm xs := by
+  have ins (c : Nat) (s : List Nat) : (insertColor c s).Perm (c::s) := by
+    induction s with
+    | nil => exact List.Perm.refl _
+    | cons a s ih =>
+      by_cases h : c≤a
+      · simp [insertColor,h]
+      · simpa [insertColor,h] using (ih.cons a).trans (List.Perm.swap c a s)
+  induction xs with
+  | nil => exact List.Perm.nil
+  | cons c xs ih => exact (ins c (sortProfile xs)).trans (ih.cons c)
+
+/-- The fixed colors seen across the sides of a center, in sorted order.
+Zeros and positions outside the board contribute no entry. -/
+def neighborProfile (b : Board) (p : Point) : List Nat :=
+  sortProfile (((nearPoints p).map fun q => (entry b q).getD 0).filter (· != 0))
+
+private theorem adjacent_of_mem_near {p q : Point} (h : q∈nearPoints p) : adjacent p q=true := by
+  obtain ⟨x,y⟩ := p
+  obtain ⟨z,w⟩ := q
+  simp only [nearPoints,List.mem_append,List.mem_cons,List.mem_nil_iff,or_false,
+    Prod.mk.injEq] at h
+  split at h <;> split at h <;>
+    simp only [List.mem_cons,List.mem_nil_iff,or_false,Prod.mk.injEq] at h <;>
+    simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] <;> omega
+
+private theorem profile_contact {b : Board} {p : Point} {c : Nat}
+    (mem : c∈neighborProfile b p) : 0<c ∧ touchesColor b p c := by
+  obtain ⟨hc,nz⟩ := List.mem_filter.mp ((sortProfile_perm _).mem_iff.mp mem)
+  obtain ⟨q,hq,eq⟩ := List.mem_map.mp hc
+  have pos : 0<c := by
+    have ne : c≠0 := by simpa using nz
+    omega
+  refine ⟨pos,q,?_,adjacent_of_mem_near hq⟩
+  cases val : entry b q <;> simp_all
+
+/-- Paint designated occupied cells. A zero returned by the assignment
+keeps the previous color, so positive entries and connectivity are preserved. -/
+private def repaintRow (f : Point → Nat) (y : Nat) : Nat → Row → Row
+  | _, [] => []
+  | x, a::r => (if a=0 ∨ f (x,y)=0 then a else f (x,y)) :: repaintRow f y (x+1) r
+
+private def repaintFrom (f : Point → Nat) : Nat → Board → Board
+  | _, [] => []
+  | y, r::rs => repaintRow f y 0 r :: repaintFrom f (y+1) rs
+
+def repaint (b : Board) (f : Point → Nat) := repaintFrom f 0 b
+
+private theorem repaint_data (b : Board) (f : Point → Nat) :
+    area (repaint b f)=area b ∧ sites (repaint b f)=sites b := by
+  have row (r : Row) (x y : Nat) : cells (repaintRow f y x r)=cells r ∧
+      rowSitesFrom (repaintRow f y x r) x y=rowSitesFrom r x y := by
+    induction r generalizing x with
+    | nil => simp [repaintRow,cells,rowSitesFrom]
+    | cons a r ih =>
+      have ⟨c,s⟩ := ih (x+1)
+      by_cases ha : a=0 <;> by_cases hf : f (x,y)=0 <;>
+        simp_all [repaintRow,cells,rowSitesFrom]
+  suffices ∀ y, area (repaintFrom f y b)=area b ∧ sitesFrom (repaintFrom f y b) y=sitesFrom b y by
+    simpa [repaint,sites,sitesFrom,rowSitesFrom] using this 0
+  induction b with
+  | nil => simp [repaintFrom,area,sitesFrom]
+  | cons r rs ih =>
+    intro y
+    have ⟨c,s⟩ := row r 0 y
+    have ⟨a,t⟩ := ih (y+1)
+    exact ⟨by simp [repaintFrom,area,c,a],by change rowSitesFrom _ 0 y ++ sitesFrom _ (y+1) = rowSitesFrom _ 0 y ++ sitesFrom _ (y+1); rw [s,t]⟩
+
+private theorem repaint_entry (b : Board) (f : Point → Nat) (p : Point) :
+    entry (repaint b f) p = (entry b p).map (fun a => if a=0 ∨ f p=0 then a else f p) := by
+  obtain ⟨i,j⟩ := p
+  have row (r : Row) (x y i : Nat) : (repaintRow f y x r)[i]? =
+      r[i]?.map (fun a => if a=0 ∨ f (x+i,y)=0 then a else f (x+i,y)) := by
+    induction r generalizing x i with
+    | nil => simp [repaintRow]
+    | cons a r ih =>
+      cases i with
+      | zero => simp [repaintRow]
+      | succ i => simpa [repaintRow,Nat.add_assoc,Nat.add_comm,Nat.add_left_comm] using ih (x+1) i
+  suffices ∀ y, entry (repaintFrom f y b) (i,j) =
+      (entry b (i,j)).map (fun a => if a=0 ∨ f (i,y+j)=0 then a else f (i,y+j)) by
+    simpa [repaint] using this 0
+  induction b generalizing j with
+  | nil => simp [repaintFrom,entry]
+  | cons r rs ih =>
+    intro y
+    cases j with
+    | zero => simpa [repaintFrom,entry] using row r 0 y i
+    | succ j => simpa [repaintFrom,entry,Nat.add_assoc,Nat.add_comm,Nat.add_left_comm] using ih j (y+1)
+
+/-- Match an unordered list of colored stars to distinct geometric centers
+with the specified neighbor profiles. -/
+private theorem assign_profiles (key : Point → List Nat) (ps : List Point) (nd : ps.Nodup)
+    (stars : List (Nat × List Nat)) (matchKeys : (ps.map key).Perm (stars.map Prod.snd)) :
+    ∃ f : Point → Nat, (∀ p, f p=0 ∨ p∈ps ∧ ∃ r∈stars, f p=r.1) ∧
+      ∀ r∈stars, ∃ p∈ps, key p=r.2 ∧ f p=r.1 := by
+  letI : BEq (Nat × List Nat) := instBEqOfDecidableEq
+  induction ps generalizing stars with
+  | nil =>
+    have len := matchKeys.length_eq
+    have e : stars=[] := List.length_eq_zero_iff.mp (by simpa using len.symm)
+    subst stars
+    exact ⟨fun _ => 0,fun _ => Or.inl rfl,by simp⟩
+  | cons p ps ih =>
+    have hp := matchKeys.mem_iff.mp (by simp : key p∈(p::ps).map key)
+    obtain ⟨r,hr,eq⟩ := List.mem_map.mp hp
+    have perm := List.perm_cons_erase hr
+    have rest : (ps.map key).Perm ((stars.erase r).map Prod.snd) := by
+      apply List.Perm.cons_inv (a:=key p)
+      simpa [eq] using matchKeys.trans (perm.map Prod.snd)
+    obtain ⟨f,bound,ok⟩ := ih (List.nodup_cons.mp nd).2 _ rest
+    let g := fun q => if q=p then r.1 else f q
+    refine ⟨g,?_,?_⟩
+    · intro q
+      by_cases qp : q=p
+      · subst q; exact Or.inr ⟨by simp,r,hr,by simp [g]⟩
+      · rcases bound q with zero|⟨hq,t,ht,v⟩
+        · exact Or.inl (by simp [g,qp,zero])
+        · exact Or.inr ⟨by simp [hq],t,List.mem_of_mem_erase ht,by simp [g,qp,v]⟩
+    · intro t ht
+      by_cases tr : t=r
+      · subst t; exact ⟨p,by simp,eq.symm,by simp [g]⟩
+      · have ht' : t∈stars.erase r := (List.mem_cons.mp (perm.mem_iff.mp ht)).resolve_left tr
+        obtain ⟨q,hq,eq',val⟩ := ok t ht'
+        have qp : q≠p := by intro e; exact (List.nodup_cons.mp nd).1 (e ▸ hq)
+        exact ⟨q,by simp [hq],eq',by simp [g,qp,val]⟩
+
+/-- A colorable star decomposition needs no locations on its stars.
+A permutation of the neighbor profiles suffices to assign them to the board.
+Centers on the same checkerboard parity leave each other's neighbors fixed. -/
+theorem solves_of_star_profiles {n : Nat} {b : Board} (conn : Connected b)
+    (base : ∀ r∈b, ∀ c∈r, c≤n) (ps : List Point) (nd : ps.Nodup) (par : Nat)
+    (occupied : ∀ p∈ps, 0<(entry b p).getD 0)
+    (sameParity : ∀ p∈ps, (p.1+p.2)%2=par)
+    (stars : List (Nat × List Nat))
+    (matchKeys : (ps.map (neighborProfile b)).Perm (stars.map Prod.snd))
+    (bounds : ∀ r∈stars, 0<r.1 ∧ r.1≤n)
+    (covers : ∀ z∈required n, ∃ r∈stars, ∃ a∈r.2, z∈edge r.1 a) :
+    ∃ d, Solves n d ∧ area d=area b := by
+  obtain ⟨f,bound,ok⟩ := assign_profiles (neighborProfile b) ps nd stars matchKeys
+  have ⟨sz,sitesEq⟩ := repaint_data b f
+  refine ⟨repaint b f,⟨bounds_at.mpr ?_,?_,?_⟩,sz⟩
+  · intro p c h
+    rw [repaint_entry] at h
+    cases hv : entry b p with
+    | none => simp [hv] at h
+    | some v =>
+      have ev : (if v=0 ∨ f p=0 then v else f p)=c := by simpa [hv] using h
+      have old := bounds_at.mp base p v hv
+      split at ev
+      · omega
+      · rcases bound p with z|⟨_,r,hr,e⟩
+        · omega
+        · have := (bounds r hr).2; omega
+  · simpa only [Connected,sitesEq] using conn
+  · intro z hz
+    obtain ⟨r,hr,a,ha,ze⟩ := covers z hz
+    obtain ⟨p,hp,eq,assigned⟩ := ok r hr
+    rw [←eq] at ha
+    obtain ⟨_,q,hq,adj⟩ := profile_contact ha
+    have fixed : f q=0 := by
+      rcases bound q with zero|⟨mem,_⟩
+      · exact zero
+      · have e := sameParity p hp
+        have g := sameParity q mem
+        simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj
+        omega
+    have old := occupied p hp
+    have center : entry (repaint b f) p=some r.1 := by
+      rw [repaint_entry,assigned]
+      cases h : entry b p with
+      | none => simp [h] at old
+      | some v =>
+        have vp : v≠0 := by simp [h] at old; omega
+        simp [vp,Nat.ne_of_gt (bounds r hr).1]
+    have neighbor : entry (repaint b f) q=some a := by simp [repaint_entry,hq,fixed]
+    exact contact_of_adjacent_entries center neighbor adj ze
+
+theorem minimum_of_star_profiles (k : Nat) {b : Board} (size : area b=target k)
+    (conn : Connected b) (base : ∀ r∈b, ∀ c∈r, c≤4*k+3)
+    (ps : List Point) (nd : ps.Nodup) (par : Nat)
+    (occupied : ∀ p∈ps, 0<(entry b p).getD 0)
+    (sameParity : ∀ p∈ps, (p.1+p.2)%2=par) (stars : List (Nat × List Nat))
+    (matchKeys : (ps.map (neighborProfile b)).Perm (stars.map Prod.snd))
+    (bounds : ∀ r∈stars, 0<r.1 ∧ r.1≤4*k+3)
+    (covers : ∀ z∈required (4*k+3), ∃ r∈stars, ∃ a∈r.2, z∈edge r.1 a) :
+    IsMinimum (4*k+3) (target k) := by
+  obtain ⟨d,hd,areaEq⟩ := solves_of_star_profiles conn base ps nd par occupied sameParity stars matchKeys bounds covers
+  exact ⟨⟨d,hd,areaEq.trans size⟩,lower_bound k⟩
+
+private theorem locate_across {r : Row} {z : Pair} (mem : z∈across r) :
+    ∃ i a d, r[i]?=some a ∧ r[i+1]?=some d ∧ z∈edge a d := by
+  induction r with
+  | nil => simp [across] at mem
+  | cons a r ih =>
+    cases r with
+    | nil => simp [across] at mem
+    | cons d rs =>
+      rcases List.mem_append.mp mem with h|h
+      · exact ⟨0,a,d,rfl,rfl,h⟩
+      · obtain ⟨i,u,v,hu,hv,h⟩ := ih h
+        exact ⟨i+1,u,v,by simpa using hu,by simpa using hv,h⟩
+
+private theorem locate_between {r s : Row} {z : Pair} (mem : z∈between r s) :
+    ∃ (i a d : Nat), r[i]?=some a ∧ s[i]?=some d ∧ z∈edge a d := by
+  induction r generalizing s with
+  | nil => simp [between] at mem
+  | cons a r ih =>
+    cases s with
+    | nil => simp [between] at mem
+    | cons d s =>
+      rcases List.mem_append.mp mem with h|h
+      · exact ⟨0,a,d,rfl,rfl,h⟩
+      · obtain ⟨i,u,v,hu,hv,h⟩ := ih h
+        exact ⟨i+1,u,v,by simpa using hu,by simpa using hv,h⟩
+
+private theorem locate_edge {b : Board} {z : Pair} (mem : z∈edges b) :
+    ∃ p q a d, entry b p=some a ∧ entry b q=some d ∧ adjacent p q=true ∧ z∈edge a d := by
+  have hor (b : Board) (h : z∈horizontal b) :
+      ∃ x y a d, entry b (x,y)=some a ∧ entry b (x+1,y)=some d ∧ z∈edge a d := by
+    induction b with
+    | nil => simp [horizontal] at h
+    | cons r rs ih =>
+      rcases List.mem_append.mp h with m|m
+      · obtain ⟨x,a,d,hb,he,e⟩ := locate_across m
+        exact ⟨x,0,a,d,by simpa [entry] using hb,by simpa [entry] using he,e⟩
+      · obtain ⟨x,y,a,d,hb,he,e⟩ := ih m
+        exact ⟨x,y+1,a,d,by simpa [entry] using hb,by simpa [entry] using he,e⟩
+  have ver (b : Board) (h : z∈vertical b) :
+      ∃ x y a d, entry b (x,y)=some a ∧ entry b (x,y+1)=some d ∧ z∈edge a d := by
+    induction b with
+    | nil => simp [vertical] at h
+    | cons r rs ih =>
+      cases rs with
+      | nil => simp [vertical] at h
+      | cons s rs =>
+        rcases List.mem_append.mp h with m|m
+        · obtain ⟨x,a,d,hb,he,e⟩ := locate_between m
+          exact ⟨x,0,a,d,by simpa [entry] using hb,by simpa [entry] using he,e⟩
+        · obtain ⟨x,y,a,d,hb,he,e⟩ := ih m
+          exact ⟨x,y+1,a,d,by simpa [entry] using hb,by simpa [entry] using he,e⟩
+  rcases List.mem_append.mp mem with h|h
+  · obtain ⟨x,y,a,d,ha,hd,he⟩ := hor b h
+    exact ⟨_,_,a,d,ha,hd,by simp [adjacent],he⟩
+  · obtain ⟨x,y,a,d,ha,hd,he⟩ := ver b h
+    exact ⟨_,_,a,d,ha,hd,by simp [adjacent],he⟩
+
+/-- Erase the choice of color on the even sites while keeping the shape. -/
+def checkerTemplate (b : Board) : Board :=
+  repaint b (fun p => if (p.1+p.2)%2=0 then 1 else 0)
+
+/-- A certificate lists unordered stars separately from the sites at which
+they will be realized. The center coordinates share the even parity. -/
+structure StarCertificate (n : Nat) (b : Board) where
+  centers : List Point
+  distinct : centers.Nodup
+  occupied : ∀ p∈centers, 0<(entry b p).getD 0
+  even : ∀ p∈centers, (p.1+p.2)%2=0
+  stars : List (Nat × List Nat)
+  profiles : (centers.map (neighborProfile b)).Perm (stars.map Prod.snd)
+  bounds : ∀ r∈stars, 0<r.1 ∧ r.1≤n
+  covers : ∀ z∈required n, ∃ r∈stars, ∃ a∈r.2, z∈edge r.1 a
+
+/-- Every solution admits such a certificate, even after all its even-site
+colors have been replaced by the placeholder 1. -/
+theorem checkerTemplate_complete {b : Board} {n : Nat} (ok : Solves n b) :
+    Nonempty (StarCertificate n (checkerTemplate b)) := by
+  let eligible := fun p : Point => decide ((p.1+p.2)%2=0 ∧ 0<(entry b p).getD 0)
+  have dedup (xs : List Point) : ∃ ys : List Point, ys.Nodup ∧ ∀ p, p∈ys ↔ p∈xs := by
+    induction xs with
+    | nil => exact ⟨[],by simp,by simp⟩
+    | cons p ps ih =>
+      obtain ⟨ys,nd,m⟩ := ih
+      by_cases hp : p∈ys
+      · exact ⟨ys,nd,fun q => by by_cases e : q=p <;> simp_all⟩
+      · exact ⟨p::ys,List.nodup_cons.mpr ⟨hp,nd⟩,fun q => by simp [m]⟩
+  obtain ⟨ps,nd,m⟩ := dedup ((sites b).filter eligible)
+  have prop (p) (hp : p∈ps) : (p.1+p.2)%2=0 ∧ 0<(entry b p).getD 0 :=
+    of_decide_eq_true (List.mem_filter.mp ((m p).mp hp)).2
+  let star := fun (p : Point) => ((entry b p).getD 0,neighborProfile (checkerTemplate b) p)
+  refine ⟨⟨ps,nd,?_,fun p hp => (prop p hp).1,ps.map star,?_,?_,?_⟩⟩
+  · intro p hp
+    obtain ⟨e,pos⟩ := prop p hp
+    simp only [checkerTemplate,repaint_entry]
+    cases v : entry b p with
+    | none => simp [v] at pos
+    | some c =>
+      have ne : c≠0 := by simp [v] at pos; omega
+      simp [e,ne]
+  · simp [List.map_map,star,Function.comp_def]
+  · intro r h
+    obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
+    have pos := (prop p hp).2
+    refine ⟨pos,?_⟩
+    change (entry b p).getD 0≤n
+    cases e : entry b p with
+    | none => simp
+    | some a => exact bounds_at.mp ok.1 p a e
+  · intro z hz
+    obtain ⟨p,q,a,d,ha,hd,adj,he⟩ := locate_edge (ok.2.2 z hz)
+    have P : 0<a ∧ 0<d := by
+      by_cases aa : a=0 <;> by_cases dd : d=0 <;> simp_all [edge] <;> omega
+    have take (p q : Point) (a d : Nat) (ha : entry b p=some a) (hd : entry b q=some d)
+        (pa : 0<a) (pd : 0<d) (ep : (p.1+p.2)%2=0) (eq : (q.1+q.2)%2≠0)
+        (adj : adjacent p q=true) (he : z∈edge a d) :
+        ∃ r∈ps.map star, ∃ c∈r.2, z∈edge r.1 c := by
+      have pin : p∈ps := (m p).mpr (List.mem_filter.mpr ⟨site_of_entry ha pa,by simp [eligible,ha,ep,pa]⟩)
+      have Q : entry (checkerTemplate b) q=some d := by simp [checkerTemplate,repaint_entry,hd,eq]
+      refine ⟨star p,List.mem_map.mpr ⟨p,pin,rfl⟩,d,?_,by simpa [star,ha] using he⟩
+      apply (sortProfile_perm _).mem_iff.mpr
+      exact List.mem_filter.mpr ⟨List.mem_map.mpr ⟨q,(mem_near_of_adjacent adj).1,by simp [Q]⟩,by simp [Nat.ne_of_gt pd]⟩
+    have unequal : (p.1+p.2)%2≠(q.1+q.2)%2 := by
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj; omega
+    by_cases e : (p.1+p.2)%2=0
+    · exact take p q a d ha hd P.1 P.2 e (by omega) adj he
+    · exact take q p d a hd ha P.2 P.1 (by omega) e
+        (adjacent_of_mem_near (mem_near_of_adjacent adj).2) (edge_comm a d ▸ he)
+
+/-- At target area the open construction problem is equivalent to choosing
+the odd-site colors and an unordered list of stars. Every occupied even
+site in the template can have the single placeholder color 1. -/
+theorem conjecture_iff_star_certificates : Conjecture ↔
+    ∀ k, ∃ b : Board, area b=target k ∧ Connected b ∧
+      (∀ r∈b, ∀ c∈r, c≤4*k+3) ∧
+      (∀ p, (p.1+p.2)%2=0 → (entry b p).getD 0≤1) ∧
+      Nonempty (StarCertificate (4*k+3) b) := by
+  constructor
+  · intro h k
+    obtain ⟨b,ok,sz⟩ := (h k).1
+    have ⟨areaEq,same⟩ := repaint_data b (fun p => if (p.1+p.2)%2=0 then 1 else 0)
+    refine ⟨checkerTemplate b,areaEq.trans sz,?_,bounds_at.mpr ?_,?_,checkerTemplate_complete ok⟩
+    · change Connected (repaint b _) ; simpa only [Connected,same] using ok.2.1
+    · intro p c h
+      simp only [checkerTemplate,repaint_entry] at h
+      cases v : entry b p with
+      | none => simp [v] at h
+      | some a =>
+        have ab := bounds_at.mp ok.1 p a v
+        by_cases e : (p.1+p.2)%2=0 <;> by_cases z : a=0 <;> simp_all <;> omega
+    · intro p e
+      simp only [checkerTemplate,repaint_entry]
+      cases v : entry b p with
+      | none => simp
+      | some a => by_cases z : a=0 <;> simp [e,z]
+  · intro h k
+    obtain ⟨b,areaEq,conn,base,_,⟨s⟩⟩ := h k
+    exact minimum_of_star_profiles k areaEq conn base s.centers s.distinct 0 s.occupied s.even
+      s.stars s.profiles s.bounds s.covers
+
+/-- Affine coloring in diagonal coordinates on the odd sites. The two
+parameters control the shifts between colors at opposite ends of a diagonal. -/
+def affineChecker (n slope rise offset : Nat) (b : Board) : Board :=
+  repaint b (fun p => if (p.1+p.2)%2=0 then 1 else
+    (slope*((p.1+p.2)/2)+rise*p.2+offset)%n+1)
+
+theorem affine_interior_profile (n slope rise offset x y : Nat) (b : Board) (even : (x+y)%2=0)
+    (full : ∀ q∈nearPoints (x+1,y+1), 0<(entry b q).getD 0) :
+    (neighborProfile (affineChecker n slope rise offset b) (x+1,y+1)).Perm
+      ([0,rise,slope+rise,slope+2*rise].map
+        (fun j => (slope*((x+y)/2)+rise*y+offset+j)%n+1)) := by
+  let val := fun j => (slope*((x+y)/2)+rise*y+offset+j)%n+1
+  have ns : nearPoints (x+1,y+1) = [(x+2,y+1),(x+1,y+2),(x,y+1),(x+1,y)] := by
+    simp [nearPoints]
+  have get (p : Point) (j : Nat) (near : p∈nearPoints (x+1,y+1))
+      (odd : (p.1+p.2)%2≠0)
+      (eq : slope*((p.1+p.2)/2)+rise*p.2 = slope*((x+y)/2)+rise*y+j) :
+      (entry (affineChecker n slope rise offset b) p).getD 0=val j := by
+    have pos := full p near
+    rw [affineChecker,repaint_entry]
+    cases e : entry b p with
+    | none => simp [e] at pos
+    | some c =>
+      have ne : c≠0 := by simp [e] at pos; omega
+      simp [odd,ne,eq,val,Nat.add_right_comm]
+  have first : (x+2+(y+1))/2=(x+y)/2+1 := by omega
+  have second : (x+1+(y+2))/2=(x+y)/2+1 := by omega
+  have third : (x+(y+1))/2=(x+y)/2 := by omega
+  have fourth : (x+1+y)/2=(x+y)/2 := by omega
+  have A := get (x+2,y+1) (slope+rise) (by simp [ns]) (by dsimp; omega)
+    (by dsimp; rw [first]; simp [Nat.mul_add] <;> omega)
+  have B := get (x+1,y+2) (slope+2*rise) (by simp [ns]) (by dsimp; omega)
+    (by dsimp; rw [second]; simp [Nat.mul_add] <;> omega)
+  have C := get (x,y+1) rise (by simp [ns]) (by dsimp; omega)
+    (by dsimp; rw [third]; simp [Nat.mul_add] <;> omega)
+  have D := get (x+1,y) 0 (by simp [ns]) (by dsimp; omega)
+    (by dsimp; rw [fourth] <;> omega)
+  have non (j : Nat) : val j ≠ 0 := by simp [val]
+  unfold neighborProfile
+  apply (sortProfile_perm _).trans
+  simp only [ns,List.map_cons,List.map_nil,A,B,C,D,List.filter_cons,List.filter_nil,
+    bne_iff_ne,non,decide_true,ite_true]
+  change [val (slope+rise),val (slope+2*rise),val rise,val 0].Perm
+    [val 0,val rise,val (slope+rise),val (slope+2*rise)]
+  exact (List.perm_append_comm (l₁:=[val (slope+rise),val (slope+2*rise)])
+    (l₂:=[val rise,val 0])).trans ((List.Perm.swap (val 0) (val rise) []).append_right _)
+
+/-- Start with the cyclic tournament on 2m+1 colors and reverse the m
+disjoint longest arcs i → i+m for i<m. Each vertex still points to a
+consecutive interval. Labels used in this definition are zero based. -/
+def cyclicReach (m c : Nat) : Nat := if c<m then m-1 else if c<2*m then m+1 else m
+
+theorem cyclic_reach_orientation (m a d : Nat) (lt : a<d) (dn : d<2*m+1) :
+    (d-a≤cyclicReach m a) ↔ ¬(2*m+1-(d-a)≤cyclicReach m d) := by
+  unfold cyclicReach
+  split <;> (try split) <;> (try split) <;> (try split) <;> omega
+
+/-- Split the outgoing interval into consecutive blocks of at most four.
+Each record contains the color to assign to one even site and the sorted
+list of colors incident to it. -/
+def cyclicBlocks (n c reach : Nat) : List (Nat × List Nat) :=
+  (List.range ((reach+3)/4)).map fun j =>
+    (c+1,sortProfile ((List.range (min 4 (reach-4*j))).map fun s =>
+      (c+4*j+s+1)%n+1))
+
+def cyclicStars (k : Nat) : List (Nat × List Nat) :=
+  let m := 2*k+1
+  let n := 2*m+1
+  (List.range m).flatMap (fun c => cyclicBlocks n c (m-1)) ++
+    (List.range m).flatMap (fun i => cyclicBlocks n (m+i) (m+1)) ++ cyclicBlocks n (2*m) m
+
+private theorem cyclicBlocks_contact (n c reach s : Nat) (spos : 0<s) (sr : s≤reach) :
+    ∃ r∈cyclicBlocks n c reach, r.1=c+1 ∧ (c+s)%n+1∈r.2 := by
+  let j := (s-1)/4
+  let t := (s-1)%4
+  have location : 4*j+t+1=s := by dsimp [j,t]; omega
+  have jb : j<(reach+3)/4 := by dsimp [j]; omega
+  have tb : t<min 4 (reach-4*j) := by dsimp [j,t]; omega
+  refine ⟨_,List.mem_map.mpr ⟨j,List.mem_range.mpr jb,rfl⟩,rfl,?_⟩
+  apply (sortProfile_perm _).mem_iff.mpr
+  exact List.mem_map.mpr ⟨t,List.mem_range.mpr tb,by rw [show c+4*j+t+1=c+s by omega]⟩
+
+private theorem cyclicBlocks_sub {k c : Nat} (hc : c<4*k+3) :
+    cyclicBlocks (4*k+3) c (cyclicReach (2*k+1) c) ⊆ cyclicStars k := by
+  intro r hr
+  let m := 2*k+1
+  have n : 2*m+1=4*k+3 := by dsimp [m]; omega
+  change r ∈ ((List.range m).flatMap (fun i => cyclicBlocks (2*m+1) i (m-1)) ++
+    (List.range m).flatMap (fun i => cyclicBlocks (2*m+1) (m+i) (m+1))) ++ cyclicBlocks (2*m+1) (2*m) m
+  rw [n]
+  change r ∈ cyclicBlocks (4*k+3) c (cyclicReach m c) at hr
+  by_cases low : c<m
+  · exact List.mem_append_left _ (List.mem_append_left _
+      (List.mem_flatMap.mpr ⟨c,List.mem_range.mpr low,by simpa [cyclicReach,low] using hr⟩))
+  by_cases high : c<2*m
+  · apply List.mem_append_left
+    apply List.mem_append_right
+    apply List.mem_flatMap.mpr
+    refine ⟨c-m,List.mem_range.mpr (by omega),?_⟩
+    simpa [cyclicReach,low,high,show m+(c-m)=c by omega] using hr
+  · have eq : c=2*m := by omega
+    exact List.mem_append_right _ (by simpa [eq,cyclicReach,show ¬2*m<m by omega] using hr)
+
+theorem cyclicStars_cover (k : Nat) :
+    ∀ z∈required (4*k+3), ∃ r∈cyclicStars k, ∃ a∈r.2, z∈edge r.1 a := by
+  rintro ⟨a,d⟩ hz
+  obtain ⟨ap,lt,dn⟩ := (mem_required _ _ _).mp hz
+  let m := 2*k+1
+  let n := 4*k+3
+  have rel : n=2*m+1 := by dsimp [n,m]; omega
+  have ad : a-1<d-1 := by omega
+  have small : d-1<2*m+1 := by dsimp [m]; omega
+  have e : (a,d)∈edge a d := by
+    simp [edge,Nat.ne_of_gt ap,show d≠0 by omega,Nat.min_eq_left (by omega : a≤d),
+      Nat.max_eq_right (by omega : a≤d)]
+  by_cases forward : (d-1)-(a-1)≤cyclicReach m (a-1)
+  · obtain ⟨r,hr,center,neighbor⟩ := cyclicBlocks_contact n (a-1) _ _ (by omega) forward
+    have next : ((a-1)+((d-1)-(a-1)))%n+1=d := by
+      rw [show (a-1)+((d-1)-(a-1))=d-1 by omega,Nat.mod_eq_of_lt (by omega)]; omega
+    rw [next] at neighbor
+    exact ⟨r,cyclicBlocks_sub (by dsimp [n] at *; omega) hr,d,neighbor,by rwa [center,show a-1+1=a by omega]⟩
+  · have rev : 2*m+1-((d-1)-(a-1))≤cyclicReach m (d-1) := by
+      have := cyclic_reach_orientation m _ _ ad small; omega
+    obtain ⟨r,hr,center,neighbor⟩ := cyclicBlocks_contact n (d-1) _ _ (by omega) rev
+    have next : ((d-1)+(2*m+1-((d-1)-(a-1))))%n+1=a := by
+      rw [show (d-1)+(2*m+1-((d-1)-(a-1)))=(a-1)+n by omega,Nat.add_mod_right,
+        Nat.mod_eq_of_lt (by omega)]; omega
+    rw [next] at neighbor
+    exact ⟨r,cyclicBlocks_sub (by dsimp [n] at *; omega) hr,a,neighbor,
+      by rw [center,show d-1+1=d by omega,edge_comm]; exact e⟩
+
+theorem cyclicStars_bounds (k : Nat) (r : Nat × List Nat) (hr : r∈cyclicStars k) :
+    0<r.1 ∧ r.1≤4*k+3 ∧ 1≤r.2.length ∧ r.2.length≤4 := by
+  have block (n c m : Nat) (h : r∈cyclicBlocks n c m) :
+      r.1=c+1 ∧ 1≤r.2.length ∧ r.2.length≤4 := by
+    obtain ⟨j,hj,rfl⟩ := List.mem_map.mp h
+    have jb := List.mem_range.mp hj
+    refine ⟨rfl,?_⟩
+    simp only [Prod.snd,(sortProfile_perm _).length_eq,List.length_map,List.length_range]
+    omega
+  simp only [cyclicStars,List.mem_append,List.mem_flatMap,List.mem_range] at hr
+  rcases hr with (⟨c,hc,h⟩|⟨c,hc,h⟩)|h <;> obtain ⟨e,lo,hi⟩ := block _ _ _ h <;> omega
+
+private theorem flatBlocks_length (xs : List Nat) (n offset reach : Nat) :
+    (xs.flatMap (fun i => cyclicBlocks n (offset+i) reach)).length=xs.length*((reach+3)/4) := by
+  induction xs with
+  | nil => simp
+  | cons i xs ih =>
+    rw [List.flatMap_cons,List.length_append,ih,List.length_cons,Nat.add_mul,Nat.one_mul]
+    simp [cyclicBlocks,Nat.add_comm]
+
+/-- The number of centers in the cyclic list is exactly the smaller
+checkerboard class of a target-sized board with balanced parities. -/
+theorem cyclicStars_length (k : Nat) : (cyclicStars k).length=(target k)/2 := by
+  let m := 2*k+1
+  have A := flatBlocks_length (List.range m) (2*m+1) 0 (m-1)
+  simp only [Nat.zero_add,List.length_range] at A
+  have B := flatBlocks_length (List.range m) (2*m+1) m (m+1)
+  simp only [List.length_range] at B
+  change (((List.range m).flatMap (fun i => cyclicBlocks (2*m+1) i (m-1)) ++
+    (List.range m).flatMap (fun i => cyclicBlocks (2*m+1) (m+i) (m+1))) ++ cyclicBlocks (2*m+1) (2*m) m).length=_
+  rw [List.length_append,List.length_append,A,B]
+  simp only [cyclicBlocks,List.length_map,List.length_range]
+  obtain ⟨t,kt⟩ : ∃ t, k=2*t ∨ k=2*t+1 := ⟨k/2,by omega⟩
+  rcases kt with kt|kt
+  · have lo : (m-1+3)/4=t := by dsimp [m]; omega
+    have hi : (m+1+3)/4=t+1 := by dsimp [m]; omega
+    have mid : (m+3)/4=t+1 := by dsimp [m]; omega
+    rw [lo,hi,mid]
+    simp only [m,kt,target,Nat.add_mul,Nat.mul_add,Nat.mul_one,Nat.one_mul,Nat.mul_assoc,Nat.mul_left_comm t 2 t]
+    omega
+  · have lo : (m-1+3)/4=t+1 := by dsimp [m]; omega
+    have hi : (m+1+3)/4=t+1 := by dsimp [m]; omega
+    have mid : (m+3)/4=t+1 := by dsimp [m]; omega
+    rw [lo,hi,mid]
+    simp only [m,kt,target,Nat.add_mul,Nat.mul_add,Nat.mul_one,Nat.one_mul,Nat.mul_assoc,Nat.mul_left_comm t 2 t]
+    omega
+
+/-- For this specific family the only color-design hypothesis is a permutation
+of geometric profiles. Coverage, palette bounds and the block count are uniform. -/
+theorem minimum_of_cyclic_profiles (k : Nat) {b : Board} (size : area b=target k)
+    (conn : Connected b) (base : ∀ r∈b, ∀ c∈r, c≤4*k+3)
+    (ps : List Point) (nd : ps.Nodup) (par : Nat)
+    (occupied : ∀ p∈ps, 0<(entry b p).getD 0) (sameParity : ∀ p∈ps, (p.1+p.2)%2=par)
+    (geometry : (ps.map (neighborProfile b)).Perm ((cyclicStars k).map Prod.snd)) :
+    IsMinimum (4*k+3) (target k) :=
+  minimum_of_star_profiles k size conn base ps nd par occupied sameParity _ geometry
+    (fun r hr => ⟨(cyclicStars_bounds k r hr).1,(cyclicStars_bounds k r hr).2.1⟩) (cyclicStars_cover k)
+
+/-- Flatten stars to unordered pairs. Moving entries between stars with the
+same center color can change the neighborhood shapes while preserving this list
+up to permutation. -/
+def starPairs (ss : List (Nat × List Nat)) : List Pair :=
+  ss.flatMap fun r => r.2.map (fun a => (min r.1 a,max r.1 a))
+
+private theorem starPairs_append (xs ys : List (Nat × List Nat)) :
+    starPairs (xs++ys)=starPairs xs++starPairs ys := List.flatMap_append
+
+private theorem block_pairs_length (n c reach : Nat) :
+    (starPairs (cyclicBlocks n c reach)).length=reach := by
+  let block := fun j => (c+1,sortProfile ((List.range (min 4 (reach-4*j))).map
+    fun s => (c+4*j+s+1)%n+1))
+  have sized (t : Nat) : (starPairs ((List.range t).map block)).length=min (4*t) reach := by
+    induction t with
+    | zero => simp [starPairs]
+    | succ t ih =>
+      rw [List.range_succ,List.map_append,starPairs_append,List.length_append,ih]
+      have last : (starPairs ([t].map block)).length=min 4 (reach-4*t) := by
+        simp [starPairs,block,(sortProfile_perm _).length_eq]
+      rw [last]
+      omega
+  change (starPairs ((List.range ((reach+3)/4)).map block)).length=reach
+  rw [sized]
+  omega
+
+/-- The algebraic design uses each of the required unordered pairs exactly
+once for every k. No geometric realization is assumed in this identity. -/
+theorem cyclicStars_exact (k : Nat) : (starPairs (cyclicStars k)).Perm (required (4*k+3)) := by
+  have group (xs : List Nat) (n off reach : Nat) :
+      (starPairs (xs.flatMap (fun i => cyclicBlocks n (off+i) reach))).length=xs.length*reach := by
+    induction xs with
+    | nil => simp [starPairs]
+    | cons i xs ih =>
+      rw [List.flatMap_cons,starPairs_append,List.length_append,ih,block_pairs_length,List.length_cons,
+        Nat.add_mul,Nat.one_mul,Nat.add_comm]
+  let m := 2*k+1
+  let n := 2*m+1
+  have A := group (List.range m) n 0 (m-1)
+  have B := group (List.range m) n m (m+1)
+  simp only [List.length_range,Nat.zero_add] at A B
+  have total : (starPairs (cyclicStars k)).length=m*n := by
+    change (starPairs (((List.range m).flatMap (fun i => cyclicBlocks n i (m-1)) ++
+      (List.range m).flatMap (fun i => cyclicBlocks n (m+i) (m+1))) ++ cyclicBlocks n (2*m) m)).length=_
+    rw [starPairs_append,starPairs_append,List.length_append,List.length_append,A,B,block_pairs_length]
+    have h : m-1+1=m := by dsimp [m]
+    have law : m*(m-1)+m=m*m := by calc
+      m*(m-1)+m = m*((m-1)+1) := (Nat.mul_succ m (m-1)).symm
+      _ = m*m := by rw [h]
+    simp only [n,Nat.mul_add,Nat.mul_one,Nat.mul_assoc,Nat.mul_left_comm m 2 m]
+    omega
+  have req := required_length (4*k+3)
+  have eqN : 4*k+3=n := by dsimp [n,m]; omega
+  rw [eqN] at req
+  have len : (starPairs (cyclicStars k)).length=(required (4*k+3)).length := by
+    rw [total,eqN]
+    dsimp [n] at req ⊢
+    simp only [Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,Nat.mul_left_comm m 2 m] at req ⊢
+    omega
+  have inc (p : Pair) (hp : p∈required (4*k+3)) : p∈starPairs (cyclicStars k) := by
+    obtain ⟨r,hr,a,ha,edgeMem⟩ := cyclicStars_cover k p hp
+    have eq : p=(min r.1 a,max r.1 a) := by unfold edge at edgeMem; split at edgeMem <;> simp_all
+    exact List.mem_flatMap.mpr ⟨r,hr,List.mem_map.mpr ⟨a,ha,eq.symm⟩⟩
+  obtain ⟨extra,perm⟩ := perm_append_excess (required_nodup _) inc
+  have pl := perm.length_eq
+  simp only [List.length_append] at pl
+  have zero : extra=[] := List.length_eq_zero_iff.mp (by omega)
+  simpa [zero] using perm.symm
+
+/-- Geometric stars may repartition the cyclic list, for example replacing
+a four-neighbor and a two-neighbor star of the same color by two triples. -/
+theorem minimum_of_repartitioned_stars (k : Nat) {b : Board} (size : area b=target k)
+    (conn : Connected b) (base : ∀ r∈b, ∀ c∈r, c≤4*k+3)
+    (ps : List Point) (nd : ps.Nodup) (par : Nat)
+    (occupied : ∀ p∈ps, 0<(entry b p).getD 0) (sameParity : ∀ p∈ps, (p.1+p.2)%2=par)
+    (stars : List (Nat × List Nat)) (bounds : ∀ r∈stars, 0<r.1 ∧ r.1≤4*k+3)
+    (geometry : (ps.map (neighborProfile b)).Perm (stars.map Prod.snd))
+    (pairs : (starPairs stars).Perm (starPairs (cyclicStars k))) :
+    IsMinimum (4*k+3) (target k) := by
+  apply minimum_of_star_profiles k size conn base ps nd par occupied sameParity stars geometry bounds
+  rintro ⟨a,d⟩ h
+  have mem := (pairs.trans (cyclicStars_exact k)).mem_iff.mpr h
+  obtain ⟨r,hr,entries⟩ := List.mem_flatMap.mp mem
+  obtain ⟨v,hv,eq⟩ := List.mem_map.mp entries
+  have ap := ((mem_required _ _ _).mp h).1
+  have low := congrArg Prod.fst eq
+  change min r.1 v=a at low
+  have pos : 0<v := by omega
+  exact ⟨r,hr,v,hv,by simp [edge,Nat.ne_of_gt (bounds r hr).1,Nat.ne_of_gt pos,eq]⟩
+
 /-- The two permutations give the row and column offsets in a cyclic coloring. -/
 private def stripeRowOffset (k y : Nat) := if y%2 = 0 then y else 2*k+2-y
 private def stripeZigzag (k x : Nat) := if x%2 = 0 then x/2 else k-x/2
@@ -4093,6 +4727,54 @@ private theorem covered_of_check {n : Nat} {b : Board}
 set_option maxRecDepth 30000
 set_option maxHeartbeats 4000000
 
+/-- The colors of the even sites in this seven-color example are recovered
+from eight unordered stars and the affine coloring of the odd sites. -/
+private def affineSeven := affineChecker 7 3 6 0 [[0,0,1,1],[1,1,1,1],[1,1,1,1],[1,1,1,1],[1,0,0,0]]
+
+theorem affine_seven_minimum : IsMinimum 7 15 := by
+  let ps : List Point := [(2,0),(1,1),(3,1),(0,2),(2,2),(1,3),(3,3),(0,4)]
+  let stars : List (Nat × List Nat) := [(1,[2,3,7]),(2,[3,4]),(3,[4,5]),(4,[1]),(5,[1,2,4]),(6,[3,4,5]),(6,[1,2,7]),(7,[2,3,4,5])]
+  exact minimum_of_star_profiles 1 (b:=affineSeven) (by decide)
+    (connected_of_check (ox:=1) (oy:=1) (by decide)) (by decide)
+    ps (by decide) 0 (by decide) (by decide) stars (by decide) (by decide) (by decide)
+
+/-- An eleven-color certificate with 18 even sites. Only the mask,
+two affine coefficients, and the unordered stars are specified. -/
+private def affineEleven := affineChecker 11 5 7 0
+  [[1,1,1,1,1,0],
+   [1,1,1,1,1,1],
+   [1,1,1,1,1,1],
+   [1,1,1,1,1,1],
+   [1,1,1,1,1,1],
+   [0,0,0,1,1,1],
+   [0,0,0,0,1,1]]
+
+theorem affine_eleven_minimum : IsMinimum 11 34 := by
+  let ps : List Point :=
+    [(0,0),(2,0),(4,0),(1,1),(3,1),(5,1),(0,2),(2,2),(4,2),(1,3),(3,3),(5,3),(0,4),(2,4),(4,4),(3,5),(5,5),(4,6)]
+  let stars : List (Nat × List Nat) :=
+    [(1,[4,5,8]),
+     (2,[1,8]),
+     (2,[5,6]),
+     (3,[6,7]),
+     (3,[1,2,8,9]),
+     (4,[7,8]),
+     (4,[2,3,9,10]),
+     (5,[3,4,10,11]),
+     (6,[1,4,5,11]),
+     (7,[1,2,6]),
+     (7,[5,8,9]),
+     (8,[5,6,9,10]),
+     (9,[6,10,11]),
+     (9,[1,2,5]),
+     (10,[1,11]),
+     (10,[2,3,6,7]),
+     (11,[1,2]),
+     (11,[3,4,7,8])]
+  exact minimum_of_star_profiles 2 (b:=affineEleven) (by decide)
+    (connected_of_check (ox:=2) (oy:=2) (by decide)) (by decide)
+    ps (by decide) 0 (by decide) (by decide) stars (by decide) (by decide) (by decide)
+
 def board3 : Board := [
   [1, 2],
   [3, 3]]
@@ -4427,6 +5109,13 @@ theorem a27_value : a 27 = 190 := (minimum_iff_value (by decide)).mp a27
 theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
   a31_cases.imp (minimum_iff_value (by decide)).mp (minimum_iff_value (by decide)).mp
 
+#print axioms conjecture_iff_star_certificates
+#print axioms affine_interior_profile
+#print axioms cyclicStars_exact
+#print axioms cyclicStars_length
+#print axioms minimum_of_cyclic_profiles
+#print axioms minimum_of_repartitioned_stars
+#print axioms affine_eleven_minimum
 #print axioms target_face_diagonals
 #print axioms minimum_of_hole_cover
 #print axioms optimal_core_after_erasure
