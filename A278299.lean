@@ -1579,6 +1579,440 @@ theorem contact_of_adjacent_entries {b : Board} {p q : Point} {a d : Nat}
   · subst u; exact fun _ h => List.mem_append_left _ (right_edge ha hd h)
   · subst x; rw [edge_comm]; exact fun _ h => List.mem_append_left _ (right_edge hd ha h)
 
+/-- A collection of r different edge labels can occur on at most r+1
+physical edges of a target-area board. The bound also permits repeated
+entries in the supplied list of labels. -/
+theorem local_edge_budget (k : Nat) {b : Board} (ok : Solves (4*k+3) b)
+    (size : area b = target k) (labels : List Pair) :
+    ((edges b).filter (fun p => decide (p ∈ labels))).length ≤ labels.length+1 := by
+  obtain ⟨_,extra,_,_,small,perm,_⟩ := boundary_at_target k b ok size
+  let test := fun p : Pair => decide (p ∈ labels)
+  have len := (perm.filter test).length_eq
+  rw [List.filter_append,List.length_append] at len
+  have unique := (required_nodup (4*k+3)).filter test
+  have bound := subset_length (ys:=labels) unique (fun _ h => of_decide_eq_true (List.mem_filter.mp h).2)
+  have := List.length_filter_le test extra
+  change ((edges b).filter test).length ≤ labels.length+1
+  omega
+
+private theorem face_columns {r s : Row} {x a d c f : Nat} {p q : Pair}
+    (ha : r[x]?=some a) (hd : r[x+1]?=some d) (hc : s[x]?=some c) (hf : s[x+1]?=some f)
+    (left : p ∈ edge a c) (right : q ∈ edge d f) : [p,q].Sublist (between r s) := by
+  induction x generalizing r s with
+  | zero =>
+    cases r with
+    | nil => simp at ha
+    | cons u r =>
+      cases s with
+      | nil => simp at hc
+      | cons v s =>
+        have eu : u=a := by simpa using ha
+        have ev : v=c := by simpa using hc
+        change ([p]++[q]).Sublist (edge u v ++ between r s)
+        apply List.Sublist.append
+        · exact List.singleton_sublist.mpr (eu ▸ ev ▸ left)
+        · exact List.singleton_sublist.mpr (column_down_edge (i:=0)
+            (by simpa using hd : r[0]?=some d) (by simpa using hf : s[0]?=some f) right)
+  | succ x ih =>
+    cases r with
+    | nil => simp at ha
+    | cons u r =>
+      cases s with
+      | nil => simp at hc
+      | cons v s =>
+        exact List.sublist_append_of_sublist_right (ih (by simpa using ha) (by simpa using hd) (by simpa using hc) (by simpa using hf))
+
+private theorem face_edges {b : Board} {x y a d c f : Nat} {p q l r : Pair}
+    (ha : entry b (x,y)=some a) (hd : entry b (x+1,y)=some d)
+    (hc : entry b (x,y+1)=some c) (hf : entry b (x+1,y+1)=some f)
+    (top : p ∈ edge a d) (bottom : q ∈ edge c f) (left : l ∈ edge a c) (right : r ∈ edge d f) :
+    [p,q].Sublist (horizontal b) ∧ [l,r].Sublist (vertical b) := by
+  induction y generalizing b with
+  | zero =>
+    cases b with
+    | nil => simp [entry] at ha
+    | cons u rs =>
+      cases rs with
+      | nil => simp [entry] at hc
+      | cons v rs =>
+        have ea : u[x]?=some a := by simpa [entry] using ha
+        have ed : u[x+1]?=some d := by simpa [entry] using hd
+        have ec : v[x]?=some c := by simpa [entry] using hc
+        have ef : v[x+1]?=some f := by simpa [entry] using hf
+        exact ⟨(List.singleton_sublist.mpr (row_right_edge ea ed top)).append
+          (List.sublist_append_of_sublist_left (List.singleton_sublist.mpr (row_right_edge ec ef bottom))),
+          List.sublist_append_of_sublist_left (face_columns ea ed ec ef left right)⟩
+  | succ y ih =>
+    cases b with
+    | nil => simp [entry] at ha
+    | cons u rs =>
+      cases rs with
+      | nil => simp [entry] at ha
+      | cons v rs =>
+        obtain ⟨h,g⟩ := ih (b:=v::rs) (by simpa [entry] using ha) (by simpa [entry] using hd)
+          (by simpa [entry] using hc) (by simpa [entry] using hf)
+        exact ⟨List.sublist_append_of_sublist_right h,List.sublist_append_of_sublist_right g⟩
+
+/-- In any fully occupied unit square the opposite corners have different
+colors. Equal diagonal entries would use four sides on at most two labels. -/
+theorem target_face_diagonals (k : Nat) {b : Board} (ok : Solves (4*k+3) b)
+    (size : area b=target k) {x y a d c f : Nat}
+    (ha : entry b (x,y)=some a) (hd : entry b (x+1,y)=some d)
+    (hc : entry b (x,y+1)=some c) (hf : entry b (x+1,y+1)=some f)
+    (ap : 0<a) (dp : 0<d) (cp : 0<c) (fp : 0<f) : a≠f ∧ d≠c := by
+  let pair := fun u v : Nat => (min u v,max u v)
+  have side (u v : Nat) (pu : 0<u) (pv : 0<v) : pair u v ∈ edge u v := by
+    simp [edge,pair,Nat.ne_of_gt pu,Nat.ne_of_gt pv]
+  have swap (u v : Nat) : pair u v=pair v u := by simp [pair,Nat.min_comm,Nat.max_comm]
+  obtain ⟨h,g⟩ := face_edges ha hd hc hf (side a d ap dp) (side c f cp fp)
+    (side a c ap cp) (side d f dp fp)
+  have four : [pair a d,pair c f,pair a c,pair d f].Sublist (edges b) := h.append g
+  have impossible (u v w z : Pair) (seen : [u,v,w,z].Sublist (edges b))
+      (hw : w=u ∨ w=v) (hz : z=u ∨ z=v) : False := by
+    let labels := [u,v]
+    let test := fun t : Pair => decide (t∈labels)
+    have sub := (seen.filter test).length_le
+    have budget := local_edge_budget k ok size labels
+    have n : ([u,v,w,z].filter test).length=4 := by
+      rcases hw with rfl|rfl <;> rcases hz with rfl|rfl <;> simp [test,labels]
+    change ((edges b).filter test).length ≤ 3 at budget
+    omega
+  constructor
+  · rintro rfl; exact impossible _ _ _ _ four (.inr (swap _ _)) (.inl (swap _ _))
+  · rintro rfl; exact impossible _ _ _ _ four (.inl rfl) (.inr rfl)
+
+
+/-- The cells in a hole cover are written zeroes in the board. -/
+def fillHoles (b : Board) (holes : List Point) (c : Nat) : Board :=
+  holes.foldl (fun d p => fillAt d p c) b
+
+def touchesColor (b : Board) (p : Point) (a : Nat) : Prop :=
+  ∃ q, entry b q=some a ∧ adjacent p q=true
+
+private theorem fill_holes_data {b : Board} {c : Nat} (holes : List Point)
+    (pos : 0<c) (conn : Connected b) (nd : holes.Nodup)
+    (empty : ∀ p ∈ holes, entry b p=some 0)
+    (joins : ∀ p ∈ holes, ∃ a, 0<a ∧ touchesColor b p a) :
+    Connected (fillHoles b holes c) ∧ area (fillHoles b holes c)=area b+holes.length ∧
+    edges b ⊆ edges (fillHoles b holes c) ∧
+    ∀ p, entry (fillHoles b holes c) p = if p∈holes then some c else entry b p := by
+  induction holes generalizing b with
+  | nil => exact ⟨conn,rfl,fun _ h => h,by simp [fillHoles]⟩
+  | cons p ps ih =>
+    obtain ⟨x,y⟩ := p
+    have blank := empty (x,y) (by simp)
+    obtain ⟨a,pa,q,eq,adj⟩ := joins (x,y) (by simp)
+    obtain ⟨keep,areaStep,added⟩ := fill_data_from b x y 0 c blank pos
+    have perm : (sites (fillAt b (x,y) c)).Perm ((x,y)::sites b) := by
+      simpa [sites,sitesFrom,rowSitesFrom] using added
+    have next := connected_plus_site conn perm (site_of_entry eq pa) adj
+    obtain ⟨absent,unique⟩ := List.nodup_cons.mp nd
+    obtain ⟨connected,size,retains,entries⟩ := ih next unique (by
+      intro p hp
+      have ne : (x,y)≠p := fun e => absent (e ▸ hp)
+      simpa only [entry_fill blank,if_neg ne] using empty p (by simp [hp])) (by
+      intro p hp
+      obtain ⟨v,pv,z,hz,near⟩ := joins p (by simp [hp])
+      have ne : (x,y)≠z := by rintro rfl; rw [blank] at hz; simp_all
+      exact ⟨v,pv,z,by simpa only [entry_fill blank,if_neg ne] using hz,near⟩)
+    refine ⟨connected,?_,fun _ h => retains (keep.retains h),?_⟩
+    · change area (fillHoles (fillAt b (x,y) c) ps c)=_
+      rw [size,areaStep,List.length_cons]; omega
+    · intro z
+      change entry (fillHoles (fillAt b (x,y) c) ps c) z=_
+      rw [entries,entry_fill blank]
+      by_cases h : z∈ps
+      · simp [h]
+      by_cases e : z=(x,y)
+      · subst z; simp
+      · simp [h,e,Ne.symm e]
+
+/-- Filling a set of distinct empty sites adds a new color precisely where
+its neighbors are required. The sites may be scattered throughout the core. -/
+theorem extend_by_hole_cover {n : Nat} {b : Board} (core : Solves n b) (holes : List Point)
+    (nd : holes.Nodup) (empty : ∀ p ∈ holes, entry b p=some 0)
+    (joins : ∀ p ∈ holes, ∃ a, 0<a ∧ touchesColor b p a)
+    (cover : ∀ a, 0<a → a≤n → ∃ p ∈ holes, touchesColor b p a) :
+    Solves (n+1) (fillHoles b holes (n+1)) ∧ area (fillHoles b holes (n+1))=area b+holes.length := by
+  obtain ⟨conn,size,keep,lookup⟩ := fill_holes_data holes (by omega : 0<n+1) core.2.1 nd empty joins
+  refine ⟨⟨bounds_at.mpr ?_,conn,?_⟩,size⟩
+  · intro p c h
+    rw [lookup] at h
+    split at h
+    · have eq := Option.some.inj h; omega
+    · have := bounds_at.mp core.1 p c h; omega
+  · rintro ⟨a,d⟩ h
+    obtain ⟨ap,lt,dn⟩ := (mem_required _ _ _).mp h
+    by_cases old : d≤n
+    · exact keep (core.2.2 _ ((mem_required _ _ _).mpr ⟨ap,lt,old⟩))
+    have fresh : d=n+1 := by omega
+    subst d
+    obtain ⟨p,hp,q,hq,adj⟩ := cover a ap (by omega)
+    have outside : q∉holes := by intro h; rw [empty q h] at hq; simp_all
+    have P := lookup p
+    have Q := lookup q
+    rw [if_pos hp] at P
+    rw [if_neg outside,hq] at Q
+    apply contact_of_adjacent_entries P Q adj
+    simp [edge,Nat.ne_of_gt ap,Nat.min_eq_right (by omega : a≤n+1),Nat.max_eq_left (by omega : a≤n+1)]
+
+/-- An optimal ordinary core and a cover by at most k+2 holes suffice for
+the target. The general lower bound forces equality. -/
+theorem minimum_of_hole_cover (k : Nat) {b : Board} (core : Solves (4*k+2) b)
+    (areaCore : area b=(4*k+2)*(k+1)) (holes : List Point) (limit : holes.length≤k+2)
+    (nd : holes.Nodup) (empty : ∀ p ∈ holes, entry b p=some 0)
+    (joins : ∀ p ∈ holes, ∃ a, 0<a ∧ touchesColor b p a)
+    (cover : ∀ a, 0<a → a≤4*k+2 → ∃ p ∈ holes, touchesColor b p a) :
+    IsMinimum (4*k+3) (target k) := by
+  obtain ⟨ok,size⟩ := extend_by_hole_cover core holes nd empty joins cover
+  have lower := lower_bound k _ ok
+  refine ⟨⟨_,ok,?_⟩,lower_bound k⟩
+  rw [areaCore] at size
+  simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_assoc,Nat.mul_one] at size lower ⊢
+  omega
+
+
+/-- Removing one color leaves written zeroes, so all other coordinates stay
+available to a later hole-cover construction. -/
+def eraseColor (b : Board) (e : Nat) : Board :=
+  b.map (List.map fun a => if a=e then 0 else a)
+
+theorem eraseColor_area (b : Board) (e : Nat) (ep : 0<e) :
+    area (eraseColor b e)+colorCount e b=area b := by
+  have row (r : Row) : cells (r.map (fun a => if a=e then 0 else a))+rowCount e r=cells r := by
+    induction r with
+    | nil => rfl
+    | cons a rs ih =>
+      by_cases zero : a=0 <;> by_cases eq : a=e <;>
+        simp [cells,rowCount,mark,zero,eq,Ne.symm (Nat.ne_of_gt ep),Nat.ne_of_gt ep] at * <;> omega
+  induction b with
+  | nil => rfl
+  | cons r rs ih =>
+    change cells _ + area (eraseColor rs e) + (rowCount e r+colorCount e rs)=cells r+area rs
+    have := row r
+    omega
+
+theorem eraseColor_edges (b : Board) (e : Nat) :
+    edges (eraseColor b e)=(edges b).filter (fun p => !(hits e p)) := by
+  let f := fun a : Nat => if a=e then 0 else a
+  let keep := fun p : Pair => !(hits e p)
+  have side (a d : Nat) : edge (f a) (f d) = (edge a d).filter keep := by
+    rcases Nat.le_total a d with le|le
+    · by_cases ha : a=e <;> by_cases hd : d=e <;> by_cases za : a=0 <;> by_cases zd : d=0 <;>
+        simp_all [edge,f,keep,hits,Nat.min_eq_left le,Nat.max_eq_right le] <;> omega
+    · by_cases ha : a=e <;> by_cases hd : d=e <;> by_cases za : a=0 <;> by_cases zd : d=0 <;>
+        simp_all [edge,f,keep,hits,Nat.min_eq_right le,Nat.max_eq_left le] <;> omega
+  have hrow (r : Row) : across (r.map f)=(across r).filter keep := by
+    induction r with
+    | nil => rfl
+    | cons a r ih => cases r <;> simp_all [across,side]
+  have vrow (r s : Row) : between (r.map f) (s.map f)=(between r s).filter keep := by
+    induction r generalizing s with
+    | nil => rfl
+    | cons a r ih => cases s <;> simp_all [between,side]
+  have hor : horizontal (eraseColor b e)=(horizontal b).filter keep := by
+    induction b <;> simp_all [eraseColor,horizontal,hrow,f]
+  have ver : vertical (eraseColor b e)=(vertical b).filter keep := by
+    clear hor
+    induction b with
+    | nil => rfl
+    | cons r rs ih => cases rs <;> simp_all [eraseColor,vertical,vrow,f]
+  change horizontal (eraseColor b e) ++ vertical (eraseColor b e) = (horizontal b ++ vertical b).filter keep
+  rw [hor,ver,List.filter_append]
+
+/-- Every target-area solution contains an ordinary core of exactly
+(4k+2)(k+1) cells. Among its remaining physical edges at most one is surplus. -/
+theorem optimal_core_after_erasure (k : Nat) {b : Board} (ok : Solves (4*k+3) b)
+    (size : area b=target k) :
+    ∃ e, 0<e ∧ e≤4*k+3 ∧ colorCount e b=k+2 ∧
+      area (eraseColor b e)=(4*k+2)*(k+1) ∧
+      ∃ extra : List Pair, extra.length≤1 ∧
+        (edges (eraseColor b e)).Perm (((required (4*k+3)).filter (fun p => !(hits e p)))++extra) := by
+  obtain ⟨e,ex,hp,hn,lim,perm,counts⟩ := boundary_at_target k b ok size
+  have num : colorCount e b=k+2 := by simpa using (counts e hp hn).1
+  refine ⟨e,hp,hn,num,?_,ex.filter (fun p => !(hits e p)),Nat.le_trans (List.length_filter_le _ _) lim,?_⟩
+  · have diff := eraseColor_area b e hp
+    rw [num,size] at diff
+    simp only [target,Nat.add_mul,Nat.mul_add,Nat.mul_assoc,Nat.mul_one] at diff ⊢
+    omega
+  · simpa only [eraseColor_edges,List.filter_append] using (perm.filter (fun p => !(hits e p))).symm
+
+/-- All possible edge neighbours of a site, including sites beyond the written board. -/
+def nearPoints (p : Point) : List Point :=
+  [(p.1+1,p.2),(p.1,p.2+1)] ++
+    (if 0<p.1 then [(p.1-1,p.2)] else []) ++
+    (if 0<p.2 then [(p.1,p.2-1)] else [])
+
+private theorem mem_near_of_adjacent {p q : Point} (h : adjacent p q=true) :
+    q∈nearPoints p ∧ p∈nearPoints q := by
+  obtain ⟨x,y⟩ := p
+  obtain ⟨z,w⟩ := q
+  simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at h
+  rcases h with ⟨rfl,h|h⟩|⟨rfl,h|h⟩ <;> subst_vars <;>
+    simp [nearPoints,List.mem_append,Nat.add_sub_cancel] <;> omega
+
+/-- Each empty site touching a marked color may touch only that marked color
+among the palette. Scanning from occupied sites also checks exterior holes. -/
+def separatedCheck (b : Board) (palette : List Nat) : Bool :=
+  (sites b).all fun q =>
+    let a := (entry b q).getD 0
+    !(palette.contains a) || (nearPoints q).all fun p =>
+      ((entry b p).getD 0 != 0) || (nearPoints p).all fun r =>
+        let d := (entry b r).getD 0
+        !(palette.contains d) || d==a
+
+private theorem separatedCheck_sound {b : Board} {palette : List Nat}
+    (check : separatedCheck b palette=true) {p : Point} (empty : (entry b p).getD 0=0)
+    {a d : Nat} (ha : a∈palette) (pa : 0<a) (hd : d∈palette)
+    (ta : touchesColor b p a) (td : touchesColor b p d) : d=a := by
+  obtain ⟨q,hq,aq⟩ := ta
+  obtain ⟨r,hr,ar⟩ := td
+  have s := List.all_eq_true.mp check q (site_of_entry hq pa)
+  simp [hq,ha] at s
+  have t := (s p.1 p.2 (mem_near_of_adjacent aq).2).resolve_left (by simpa using empty)
+  have u := t r.1 r.2 (mem_near_of_adjacent ar).1
+  simpa [hr,hd] using u
+
+/-- If no empty site can touch two distinct colors of a palette, covering the
+palette needs at least one hole per color. -/
+private theorem holes_length_of_unique {b : Board} {palette : List Nat}
+    (nd : palette.Nodup) (holes : List Point)
+    (uniq : ∀ p∈holes, ∀ a∈palette, ∀ d∈palette, touchesColor b p a → touchesColor b p d → d=a)
+    (cover : ∀ a∈palette, ∃ p∈holes, touchesColor b p a) : palette.length≤holes.length := by
+  classical
+  let eligible := fun (p : Point) (a : Nat) => a∈palette ∧ touchesColor b p a
+  let tag := fun p => if h : ∃ a, eligible p a then Classical.choose h else 0
+  suffices palette.length≤(holes.map tag).length by simpa using this
+  apply subset_length nd
+  intro a ha
+  obtain ⟨p,hp,t⟩ := cover a ha
+  have h : ∃ d, eligible p d := ⟨a,ha,t⟩
+  have spec := Classical.choose_spec h
+  apply List.mem_map.mpr
+  refine ⟨p,hp,?_⟩
+  simpa [tag,h] using uniq p hp a ha _ spec.1 t spec.2
+
+theorem holes_length_of_separated {b : Board} {palette : List Nat}
+    (check : separatedCheck b palette=true) (nd : palette.Nodup)
+    (pos : ∀ a∈palette, 0<a) (holes : List Point)
+    (empty : ∀ p∈holes, (entry b p).getD 0=0)
+    (cover : ∀ a∈palette, ∃ p∈holes, touchesColor b p a) : palette.length≤holes.length :=
+  holes_length_of_unique nd holes (fun p hp _ ha _ hd =>
+    separatedCheck_sound check (empty p hp) ha (pos _ ha) hd) cover
+
+private theorem rectangle_touch_unique {b : Board} {x y w h : Nat}
+    (rect : ∀ p : Point, (0<(entry b p).getD 0) ↔
+      x≤p.1 ∧ p.1<x+w ∧ y≤p.2 ∧ p.2<y+h) {p : Point}
+    (empty : (entry b p).getD 0=0) {a d : Nat} (pa : 0<a) (pd : 0<d)
+    (ta : touchesColor b p a) (td : touchesColor b p d) : d=a := by
+  obtain ⟨q,hq,aq⟩ := ta
+  obtain ⟨r,hr,ar⟩ := td
+  have outside : ¬(x≤p.1 ∧ p.1<x+w ∧ y≤p.2 ∧ p.2<y+h) := by
+    intro inside
+    have bad := (rect p).mpr inside
+    omega
+  have iq := (rect q).mp (by simpa [hq] using pa)
+  have ir := (rect r).mp (by simpa [hr] using pd)
+  have qr : q=r := by
+    simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at aq ar
+    apply Prod.ext <;> omega
+  rw [qr,hr] at hq
+  exact Option.some.inj hq
+
+/-- Extending a solid rectangle while fixing all its cells requires at least
+one new cell per old color. This applies at every position of the rectangle. -/
+theorem rectangle_hole_cover_lower {b : Board} {n x y w h : Nat}
+    (rect : ∀ p : Point, (0<(entry b p).getD 0) ↔
+      x≤p.1 ∧ p.1<x+w ∧ y≤p.2 ∧ p.2<y+h) (holes : List Point)
+    (empty : ∀ p∈holes, (entry b p).getD 0=0)
+    (cover : ∀ a, 0<a → a≤n → ∃ p∈holes, touchesColor b p a) : n≤holes.length := by
+  let palette := (List.range n).map Nat.succ
+  have mem {a : Nat} (ha : a∈palette) : 0<a ∧ a≤n := by
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp ha
+    have := List.mem_range.mp hi
+    omega
+  have nd : palette.Nodup := List.pairwise_map.mpr ((List.nodup_range (n:=n)).imp
+    (fun ne eq => ne (Nat.succ.inj eq)))
+  have len : palette.length=n := by simp [palette]
+  rw [←len]
+  apply holes_length_of_unique nd holes _ (fun a ha => cover a (mem ha).1 (mem ha).2)
+  exact fun p hp a ha d hd => rectangle_touch_unique rect (empty p hp) (mem ha).1 (mem hd).1
+
+theorem target_cannot_extend_solid_rectangle (k : Nat) (hk : 0<k) {b : Board} {x y w h : Nat}
+    (rect : ∀ p : Point, (0<(entry b p).getD 0) ↔
+      x≤p.1 ∧ p.1<x+w ∧ y≤p.2 ∧ p.2<y+h) (holes : List Point)
+    (empty : ∀ p∈holes, (entry b p).getD 0=0)
+    (cover : ∀ a, 0<a → a≤4*k+2 → ∃ p∈holes, touchesColor b p a) :
+    k+2<holes.length := by
+  have := rectangle_hole_cover_lower rect holes empty cover
+  omega
+
+/-- Moving m original cells permits at most 4m more old colors than the
+number of new sites. A vacated interior site can meet up to four fixed colors,
+an exterior site at most one, and each moved cell carries one color. -/
+theorem rectangle_rearrangement_bound {b : Board} {n x y w h : Nat}
+    (rect : ∀ p : Point, (0<(entry b p).getD 0) ↔
+      x≤p.1 ∧ p.1<x+w ∧ y≤p.2 ∧ p.2<y+h) (moved holes : List Point) (nd : holes.Nodup)
+    (empty : ∀ p∈holes, p∉moved → (entry b p).getD 0=0)
+    (cover : ∀ a, 0<a → a≤n →
+      (∃ q∈moved, entry b q=some a) ∨ ∃ p∈holes, touchesColor b p a) :
+    n≤holes.length+4*moved.length := by
+  classical
+  let old := fun (p : Point) => (entry b p).getD 0
+  let inner := holes.filter (fun p => decide (p∈moved))
+  let outer := holes.filter (fun p => !decide (p∈moved))
+  let tag := fun p => if g : ∃ a, 0<a ∧ touchesColor b p a then Classical.choose g else 0
+  let near := fun p => (nearPoints p).map old
+  let palette := (List.range n).map Nat.succ
+  have all : ∀ a∈palette, a∈moved.map old ++ inner.flatMap near ++ outer.map tag := by
+    intro a ha
+    obtain ⟨j,hj,rfl⟩ := List.mem_map.mp ha
+    have bound := List.mem_range.mp hj
+    rcases cover _ (Nat.zero_lt_succ j) (by omega) with ⟨q,hq,eq⟩|⟨p,hp,t⟩
+    · simp only [List.mem_append]; exact Or.inl (Or.inl (List.mem_map.mpr ⟨q,hq,by simp [old,eq]⟩))
+    by_cases pin : p∈moved
+    · obtain ⟨q,hq,adj⟩ := t
+      simp only [List.mem_append]
+      exact Or.inl (Or.inr (List.mem_flatMap.mpr ⟨p,List.mem_filter.mpr ⟨hp,by simpa using pin⟩,
+        List.mem_map.mpr ⟨q,(mem_near_of_adjacent adj).1,by simp [old,hq]⟩⟩))
+    · have g : ∃ a, 0<a ∧ touchesColor b p a := ⟨_,Nat.zero_lt_succ j,t⟩
+      have s := Classical.choose_spec g
+      apply List.mem_append_right
+      apply List.mem_map.mpr
+      refine ⟨p,List.mem_filter.mpr ⟨hp,by simp [pin]⟩,?_⟩
+      simpa [tag,g] using rectangle_touch_unique rect (empty p hp pin) (Nat.zero_lt_succ j) s.1 t s.2
+  have pn : palette.Nodup := List.pairwise_map.mpr ((List.nodup_range (n:=n)).imp
+    (fun ne eq => ne (Nat.succ.inj eq)))
+  have cap := subset_length pn all
+  have four (ps : List Point) : (ps.flatMap near).length≤4*ps.length := by
+    induction ps with
+    | nil => simp
+    | cons p ps ih =>
+      have small : (near p).length≤4 := by
+        simp only [near,nearPoints,List.length_map,List.length_append]
+        split <;> split <;> simp
+      simp only [List.flatMap_cons,List.length_append,List.length_cons]
+      omega
+  have i := subset_length (nd.filter (fun p => decide (p∈moved)))
+    (ys:=moved) (fun p h => of_decide_eq_true (List.mem_filter.mp h).2)
+  have lens : inner.length+outer.length=holes.length := by
+    simpa [inner,outer,List.countP_eq_length_filter] using
+      (List.length_eq_countP_add_countP (fun p : Point => decide (p∈moved)) (l:=holes)).symm
+  have fi := four inner
+  change inner.length≤moved.length at i
+  simp only [palette,List.length_append,List.length_map,List.length_range] at cap
+  omega
+
+theorem target_rectangle_relocations (k : Nat) {b : Board} {x y w h : Nat}
+    (rect : ∀ p : Point, (0<(entry b p).getD 0) ↔
+      x≤p.1 ∧ p.1<x+w ∧ y≤p.2 ∧ p.2<y+h) (moved holes : List Point) (nd : holes.Nodup)
+    (limit : holes.length≤k+2) (empty : ∀ p∈holes, p∉moved → (entry b p).getD 0=0)
+    (cover : ∀ a, 0<a → a≤4*k+2 →
+      (∃ q∈moved, entry b q=some a) ∨ ∃ p∈holes, touchesColor b p a) :
+    3*k≤4*moved.length := by
+  have := rectangle_rearrangement_bound rect moved holes nd empty cover
+  omega
+
 /-- The two permutations give the row and column offsets in a cyclic coloring. -/
 private def stripeRowOffset (k y : Nat) := if y%2 = 0 then y else 2*k+2-y
 private def stripeZigzag (k x : Nat) := if x%2 = 0 then x/2 else k-x/2
@@ -3959,6 +4393,26 @@ theorem witness39 : Solves 39 board39 ∧ area board39 = 393 := by
   exact ⟨⟨by decide, connected_of_check (ox := 2) (oy := 1) (by decide),
     covered_of_check (by decide)⟩, by decide⟩
 
+/-- With every other color fixed on this 393-cell board, none of its three
+eleven-cell colors can be placed using ten cells. -/
+theorem board39_recolor_lower (e : Nat) (he : e=1 ∨ e=21 ∨ e=22) (holes : List Point)
+    (empty : ∀ p∈holes, (entry (eraseColor board39 e) p).getD 0=0)
+    (cover : ∀ a, 0<a → a≤39 → a≠e → ∃ p∈holes, touchesColor (eraseColor board39 e) p a) :
+    11≤holes.length := by
+  let palette : List Nat := if e=1 then [2,3,4,5,7,8,9,10,12,16,22]
+    else if e=21 then [1,2,3,4,6,10,11,12,16,19,33] else [1,2,3,4,6,9,11,12,20,21,34]
+  have check : separatedCheck (eraseColor board39 e) palette=true := by
+    rcases he with rfl|rfl|rfl <;> decide
+  have valid : palette.all (fun a => decide (0<a ∧ a≤39 ∧ a≠e))=true := by
+    rcases he with rfl|rfl|rfl <;> decide
+  have mem (a : Nat) (ha : a∈palette) : 0<a ∧ a≤39 ∧ a≠e := by
+    simpa using List.all_eq_true.mp valid a ha
+  have nd : palette.Nodup := by rcases he with rfl|rfl|rfl <;> decide
+  have len : palette.length=11 := by rcases he with rfl|rfl|rfl <;> decide
+  rw [←len]
+  exact holes_length_of_separated check nd (fun a ha => (mem a ha).1) holes empty
+    (fun a ha => cover a (mem a ha).1 (mem a ha).2.1 (mem a ha).2.2)
+
 theorem a39_bounds : 391 ≤ a 39 ∧ a 39 ≤ 393 := by
   obtain ⟨b,hb,sz⟩ := (minimum_a (n := 39) (by decide)).1
   exact ⟨sz ▸ lower_bound 9 b hb, witness39.2 ▸ (minimum_a (by decide)).2 board39 witness39.1⟩
@@ -3973,6 +4427,12 @@ theorem a27_value : a 27 = 190 := (minimum_iff_value (by decide)).mp a27
 theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
   a31_cases.imp (minimum_iff_value (by decide)).mp (minimum_iff_value (by decide)).mp
 
+#print axioms target_face_diagonals
+#print axioms minimum_of_hole_cover
+#print axioms optimal_core_after_erasure
+#print axioms target_rectangle_relocations
+#print axioms target_cannot_extend_solid_rectangle
+#print axioms board39_recolor_lower
 #print axioms lower_bound
 #print axioms multiplicities_at_target
 #print axioms boundary_at_target
