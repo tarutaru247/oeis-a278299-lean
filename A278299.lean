@@ -5652,6 +5652,280 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms stair_degree_count
 #print axioms stairStars_both_sides
 #print axioms stair_degrees_match
+/-- A further boundary deletion and the four replacement labels, in the
+coordinate system of stripePoint. -/
+private def compactChange (k : Nat) (p : Point) : Option Nat :=
+  if p=(k+1,0) then some 0
+  else if p=(k+1,2*k) then some (2*k+3)
+  else if p=(k+2,0) then some (2*k)
+  else if p=(k+3,2*k) then some (2*k+4)
+  else if p=(k+1,1) then some (2*k-2) else none
+
+private def compactLabel (k : Nat) (p : Point) : Nat :=
+  (compactChange k p).getD (tradeLabel k p.2 p.1)
+
+/-- Each old edge incident to a changed cell is paired with a replacement
+edge. The first endpoint keeps the same color in both pairs. -/
+private def compactTransfers (k : Nat) : List ((Point × Point) × (Point × Point)) := [
+  (((k+1,0),(k+2,0)),((k+2,2*k),(k+1,2*k))),
+  (((k+1,0),(k,0)),((k-1,0),(k,0))),
+  (((k+1,0),(k+1,1)),((k+2,2*k),(k+3,2*k))),
+  (((k+1,2*k),(k+2,2*k)),((k,0),(k-1,0))),
+  (((k+1,2*k),(k,2*k)),((k+2,0),(k+3,0))),
+  (((k+1,2*k),(k+1,2*k-1)),((k-1,3),(k-1,2))),
+  (((k+1,2*k),(k+1,2*k+1)),((k+2,0),(k+2,1))),
+  (((k+2,0),(k+3,0)),((k+1,2*k),(k,2*k))),
+  (((k+2,0),(k+1,0)),((k+1,2*k),(k+2,2*k))),
+  (((k+2,0),(k+2,1)),((k+1,2*k),(k+1,2*k+1))),
+  (((k+3,2*k),(k+4,2*k)),((k+1,1),(k+1,2))),
+  (((k+3,2*k),(k+2,2*k)),((k-2,0),(k-1,0))),
+  (((k+3,2*k),(k+3,2*k-1)),((k+1,1),(k+2,1))),
+  (((k+3,2*k),(k+3,2*k+1)),((k+1,1),(k,1))),
+  (((k+1,1),(k+2,1)),((k+3,2*k),(k+3,2*k-1))),
+  (((k+1,1),(k,1)),((k+3,2*k),(k+3,2*k+1))),
+  (((k+1,1),(k+1,0)),((k+3,2*k),(k+2,2*k))),
+  (((k+1,1),(k+1,2)),((k+3,2*k),(k+4,2*k)))]
+
+private theorem small_residue (k a : Nat) (h : a<(4*k+3)+(4*k+3)) :
+    a%(4*k+3)=if a<4*k+3 then a else a-(4*k+3) := by
+  split
+  · exact Nat.mod_eq_of_lt (by assumption)
+  · rw [Nat.mod_eq_sub_mod (by omega),Nat.mod_eq_of_lt (by omega)]
+
+set_option maxHeartbeats 5000000 in
+private theorem compact_transfer_valid (k : Nat) (hk : 3≤k) :
+    ∀ t∈compactTransfers k,
+      tradeLabel k t.1.1.2 t.1.1.1=compactLabel k t.2.1 ∧
+      tradeLabel k t.1.2.2 t.1.2.1=compactLabel k t.2.2 ∧
+      t.2.1.1<2*k+2 ∧ t.2.1.2<2*k+2 ∧ t.2.2.1<2*k+2 ∧ t.2.2.2<2*k+2 ∧
+      adjacent t.2.1 t.2.2=true := by
+  intro t ht
+  simp only [compactTransfers,List.mem_cons,List.mem_nil_iff,or_false] at ht
+  rcases ht with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl
+  all_goals try simp only [compactLabel,compactChange,Prod.mk.injEq,adjacent,Bool.or_eq_true,
+    Bool.and_eq_true,beq_iff_eq]
+  all_goals try simp (disch := omega) only [if_pos,if_neg,ite_true,ite_false,true_and,and_true,false_and,and_false,true_or,or_true,false_or,or_false,Option.getD_some,Option.getD_none]
+  all_goals try simp only [tradeLabel,seamSlot,rimSlot,squareLabel,stripeLabel,stripeRowOffset,
+    stripeColumnIndex,stripeHalf,stripeZigzag]
+  all_goals try simp (disch := omega) only [if_pos,if_neg,ite_true,ite_false,true_and,and_true,false_and,and_false,true_or,or_true,false_or,or_false,small_residue]
+  all_goals try simp (disch := omega) only [small_residue,if_pos,if_neg,ite_true,ite_false,true_and,and_true,false_and,and_false,true_or,or_true,false_or,or_false]
+  all_goals try simp only [true_and,and_true,false_and,and_false,true_or,or_true,false_or,or_false,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq]
+  all_goals repeat' apply And.intro
+  all_goals first | rfl | omega | (repeat' split <;> simp_all <;> omega)
+
+set_option maxHeartbeats 1200000 in
+private theorem compact_transfer_mem (k : Nat) (hk : 3≤k) (p q : Point)
+    (changed : compactChange k p ≠ none) (adj : adjacent p q=true)
+    (qx : q.1<2*k+2) (qy : q.2<2*k+2) :
+    (p,q)∈(compactTransfers k).map Prod.fst := by
+  have pos : p=(k+1,0) ∨ p=(k+1,2*k) ∨ p=(k+2,0) ∨ p=(k+3,2*k) ∨ p=(k+1,1) := by
+    unfold compactChange at changed
+    repeat' split at changed
+    all_goals simp_all
+  rcases pos with rfl|rfl|rfl|rfl|rfl
+  · have loc : q=(k+2,0) ∨ q=(k,0) ∨ q=(k+1,1) := by
+      rcases q with ⟨x,y⟩
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj
+      simp only [Prod.mk.injEq]; omega
+    rcases loc with rfl|rfl|rfl <;> simp [compactTransfers]
+  · have loc : q=(k+2,2*k) ∨ q=(k,2*k) ∨ q=(k+1,2*k-1) ∨ q=(k+1,2*k+1) := by
+      rcases q with ⟨x,y⟩
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj
+      simp only [Prod.mk.injEq]; omega
+    rcases loc with rfl|rfl|rfl|rfl <;> simp [compactTransfers]
+  · have loc : q=(k+3,0) ∨ q=(k+1,0) ∨ q=(k+2,1) := by
+      rcases q with ⟨x,y⟩
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj
+      simp only [Prod.mk.injEq]; omega
+    rcases loc with rfl|rfl|rfl <;> simp [compactTransfers]
+  · have loc : q=(k+4,2*k) ∨ q=(k+2,2*k) ∨ q=(k+3,2*k-1) ∨ q=(k+3,2*k+1) := by
+      rcases q with ⟨x,y⟩
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj
+      simp only [Prod.mk.injEq]; omega
+    rcases loc with rfl|rfl|rfl|rfl <;> simp [compactTransfers]
+  · have loc : q=(k+2,1) ∨ q=(k,1) ∨ q=(k+1,0) ∨ q=(k+1,2) := by
+      rcases q with ⟨x,y⟩
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj
+      simp only [Prod.mk.injEq]; omega
+    rcases loc with rfl|rfl|rfl|rfl <;> simp [compactTransfers]
+
+private def compactRow (k i : Nat) : Row :=
+  (List.range (2*k+2)).map fun j => compactLabel k (2*k+1-j,2*k+1-i)
+
+/-- A full square with floor(k/2)+1 boundary sites removed when k ≥ 3. -/
+def compactBoard (k : Nat) : Board := (List.range (2*k+2)).map (compactRow k)
+
+private theorem compact_entry (k : Nat) (p : Point) (hx : p.1<2*k+2) (hy : p.2<2*k+2) :
+    entry (compactBoard k) (stripePoint k p.2 p.1)=some (compactLabel k p) := by
+  rcases p with ⟨x,y⟩
+  simp [entry,compactBoard,compactRow,stripePoint,List.getElem?_map,
+    List.getElem?_range (by omega : 2*k+1-y<2*k+2),List.getElem?_range (by omega : 2*k+1-x<2*k+2),
+    show 2*k+1-(2*k+1-y)=y by omega,show 2*k+1-(2*k+1-x)=x by omega]
+
+private theorem compact_flip_adj (k : Nat) (p q : Point)
+    (px : p.1<2*k+2) (py : p.2<2*k+2) (qx : q.1<2*k+2) (qy : q.2<2*k+2) :
+    adjacent (stripePoint k p.2 p.1) (stripePoint k q.2 q.1)=true ↔ adjacent p q=true := by
+  simp only [adjacent,stripePoint,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq]
+  omega
+
+private theorem compact_link (k : Nat) (p q : Point)
+    (px : p.1<2*k+2) (py : p.2<2*k+2) (qx : q.1<2*k+2) (qy : q.2<2*k+2) (adj : adjacent p q=true) :
+    edge (compactLabel k p) (compactLabel k q) ⊆ edges (compactBoard k) :=
+  contact_of_adjacent_entries (compact_entry k p px py) (compact_entry k q qx qy)
+    ((compact_flip_adj k p q px py qx qy).mpr adj)
+
+private theorem compact_retains (k : Nat) (hk : 3≤k) (p q : Point)
+    (px : p.1<2*k+2) (py : p.2<2*k+2) (qx : q.1<2*k+2) (qy : q.2<2*k+2) (adj : adjacent p q=true) :
+    edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges (compactBoard k) := by
+  have moved (p q : Point) (hx : q.1<2*k+2) (hy : q.2<2*k+2) (h : adjacent p q=true)
+      (diff : compactChange k p≠none) :
+      edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges (compactBoard k) := by
+    obtain ⟨⟨⟨a,b⟩,⟨r,s⟩⟩,ht,eq⟩ := List.mem_map.mp (compact_transfer_mem k hk p q diff h hx hy)
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+    obtain ⟨P,Q,rx,ry,sx,sy,link⟩ := compact_transfer_valid k hk _ ht
+    exact P ▸ Q ▸ compact_link k r s rx ry sx sy link
+  by_cases P : compactChange k p=none
+  · by_cases Q : compactChange k q=none
+    · simpa only [compactLabel,P,Q,Option.getD_none] using compact_link k p q px py qx qy adj
+    · rw [edge_comm]
+      exact moved q p px py (by simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj ⊢; omega) Q
+  · exact moved p q qx qy adj P
+
+theorem compactBoard_covers (k : Nat) (hk : 3≤k) : ∀ z∈required (4*k+3), z∈edges (compactBoard k) := by
+  intro z hz
+  obtain ⟨p,q,a,d,ha,hd,adj,h⟩ := locate_edge (tradedBoard_covers k z hz)
+  have inv (p : Point) (c : Nat) (he : entry (tradedBoard k) p=some c) :
+      ∃ r : Point, r.1<2*k+2 ∧ r.2<2*k+2 ∧ stripePoint k r.2 r.1=p ∧ c=tradeLabel k r.2 r.1 := by
+    rcases p with ⟨x,y⟩
+    have Y : y<2*k+2 := by
+      apply Classical.byContradiction; intro bad
+      have e : (tradedBoard k)[y]?=none := List.getElem?_eq_none (by simp [tradedBoard]; omega)
+      simp [entry,e] at he
+    have X : x<2*k+2 := by
+      apply Classical.byContradiction; intro bad
+      simp [entry,tradedBoard,List.getElem?_map,List.getElem?_range Y,
+        List.getElem?_eq_none (by simpa using Nat.le_of_not_gt bad : (List.range (2*k+2)).length≤x)] at he
+    let r : Point := (2*k+1-x,2*k+1-y)
+    have rx : r.1<2*k+2 := by dsimp [r]; omega
+    have ry : r.2<2*k+2 := by dsimp [r]; omega
+    have pos : stripePoint k r.2 r.1=(x,y) := by apply Prod.ext <;> dsimp [r,stripePoint] <;> omega
+    refine ⟨r,rx,ry,pos,Option.some.inj ?_⟩
+    rw [←he,←pos,trade_entry k r.2 r.1 ry rx]
+  obtain ⟨u,ux,uy,rfl,rfl⟩ := inv p a ha
+  obtain ⟨v,vx,vy,rfl,rfl⟩ := inv q d hd
+  exact compact_retains k hk u v ux uy vx vy ((compact_flip_adj k u v ux uy vx vy).mp adj) h
+
+private theorem compact_label_bounds (k : Nat) (hk : 3≤k) (x y : Nat) :
+    compactLabel k (x,y)≤4*k+3 ∧
+    (compactLabel k (x,y)=0 ↔ (x=k+1 ∧ y=0) ∨ tradeLabel k y x=0) := by
+  have ⟨bound,holes⟩ := trade_label_bounds k y x
+  simp only [compactLabel,compactChange,Prod.mk.injEq]
+  repeat' split
+  all_goals simp only [Option.getD_some,Option.getD_none,true_iff] <;> omega
+
+private def compactBody (k : Nat) := (List.range (2*k+1)).map (compactRow k)
+
+private theorem compact_split (k : Nat) :
+    compactBoard k=compactBody k ++ [compactRow k (2*k+1)] := by
+  change (List.range ((2*k+1)+1)).map _ = _
+  simp [List.range_succ,compactBody]
+
+private theorem compact_body_rows (k : Nat) (hk : 3≤k) {r : Row} (hr : r∈compactBody k) :
+    r.length=2*k+2 ∧ ∀ c∈r, c≠0 := by
+  obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hr
+  have bound := List.mem_range.mp hi
+  refine ⟨by simp [compactRow],?_⟩
+  intro c hc
+  obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+  have h := (compact_label_bounds k hk (2*k+1-j) (2*k+1-i)).2
+  have orig := (trade_label_bounds k (2*k+1-i) (2*k+1-j)).2
+  omega
+
+theorem compactBoard_solves (k : Nat) (hk : 3≤k) : Solves (4*k+3) (compactBoard k) := by
+  refine ⟨?_,?_,compactBoard_covers k hk⟩
+  · intro r hr c hc
+    obtain ⟨i,_,rfl⟩ := List.mem_map.mp hr
+    obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+    exact (compact_label_bounds _ hk _ _).1
+  · rw [compact_split]; apply connected_append_row
+    · apply connected_full_rows
+      · intro eq
+        have len := congrArg List.length eq
+        simp [compactBody] at len
+      · intro r hr eq
+        have h := (compact_body_rows k hk hr).1
+        simp [eq] at h
+      · exact fun r hr => (compact_body_rows k hk hr).2
+    · intro p hp
+      obtain ⟨⟨c,j⟩,hj,out⟩ := List.mem_filterMap.mp hp
+      have len := (List.mem_zipIdx' hj).1
+      have jb : j<2*k+2 := by simpa [compactRow] using len
+      by_cases zero : c=0
+      · simp [zero] at out
+      · have point : (j,(compactBody k).length)=p := by simpa [zero] using out
+        subst p
+        refine ⟨(j,2*k),?_,by simp [compactBody,adjacent]⟩
+        apply site_of_entry (c := compactLabel k (2*k+1-j,2*k+1-2*k))
+        · simp [entry,compactBody,compactRow,List.getElem?_map,
+            List.getElem?_range (by omega : 2*k<2*k+1),List.getElem?_range jb]
+        · have h := (compact_label_bounds k hk (2*k+1-j) (2*k+1-2*k)).2
+          have old := (trade_label_bounds k (2*k+1-2*k) (2*k+1-j)).2
+          omega
+
+private theorem compact_last_row (k : Nat) (hk : 3≤k) :
+    cells (compactRow k (2*k+1))+1=cells (tradeRow k (2*k+1)) := by
+  let f := fun j => compactLabel k (2*k+1-j,0)
+  let g := fun j => tradeLabel k 0 (2*k+1-j)
+  have sum (xs : List Nat) (small : ∀ i∈xs,i<2*k+2) :
+      cells (xs.map f)+xs.count k=cells (xs.map g) := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      have bound := small x (by simp)
+      have rest := ih (fun i h => small i (by simp [h]))
+      have fresh := (compact_label_bounds k hk (2*k+1-x) 0).2
+      have old := (trade_label_bounds k 0 (2*k+1-x)).2
+      change (f x=0 ↔ (2*k+1-x=k+1 ∧ 0=0) ∨ g x=0) at fresh
+      change (g x=0 ↔ _) at old
+      simp only [List.map_cons,cells,List.count_cons,beq_iff_eq]
+      by_cases h : f x=0 <;> by_cases j : g x=0 <;> simp only [h,j,ite_true,ite_false] <;> split <;> omega
+  have once : (List.range (2*k+2)).count k=1 := by
+    have eq : 2*k+2=(k+1)+(k+1) := by omega
+    have tail : ((List.range (k+1)).map (k+1+·)).count k=0 := by
+      apply List.count_eq_zero.mpr
+      simp; omega
+    rw [eq,List.range_add,List.count_append,tail,Nat.add_zero,List.range_succ,List.count_append]
+    simp [List.count_eq_zero.mpr (show k∉List.range k by simp)]
+  simpa only [compactRow,tradeRow,Nat.sub_self,once,f,g] using
+    sum (List.range (2*k+2)) (by simp)
+
+theorem compactBoard_area (k : Nat) (hk : 3≤k) :
+    area (compactBoard k)=target k+(k-1)/2 := by
+  have old := tradedBoard_area k
+  have last := compact_last_row k hk
+  rw [traded_split,area_append,area_full_rows (tradeBody k) (2*k+2)
+    (fun _ h => (trade_body_rows k h).1) (fun _ h => (trade_body_rows k h).2)] at old
+  rw [compact_split,area_append,area_full_rows (compactBody k) (2*k+2)
+    (fun _ h => (compact_body_rows k hk h).1) (fun _ h => (compact_body_rows k hk h).2)]
+  simp only [tradeBody,compactBody,List.length_map,List.length_range,area,Nat.add_zero] at old ⊢
+  omega
+
+theorem compact_bounds (k : Nat) (hk : 3≤k) :
+    target k ≤ a (4*k+3) ∧ a (4*k+3) ≤ target k+(k-1)/2 := by
+  refine ⟨(traded_bounds k).1,?_⟩
+  simpa only [compactBoard_area k hk] using (minimum_a (n := 4*k+3) (by omega)).2 _ (compactBoard_solves k hk)
+
+/-- The compact construction and the verified small cases give one upper
+bound for every k, including k=0 with truncated natural subtraction. -/
+theorem compact_bounds_all (k : Nat) :
+    target k ≤ a (4*k+3) ∧ a (4*k+3) ≤ target k+(k-1)/2 := by
+  by_cases hk : 3≤k
+  · exact compact_bounds k hk
+  · rw [verified_values k (by omega)]; omega
+
+#print axioms compactBoard_solves
+#print axioms compactBoard_area
+#print axioms compact_bounds_all
 #print axioms conjecture_iff_star_certificates
 #print axioms affine_interior_profile
 #print axioms cyclicStars_exact
