@@ -987,6 +987,51 @@ private theorem cutEnds_counts (w i l u r v : Nat) (topFits : l+u < w) (botFits 
   simp only [edges,List.length_append]
   omega
 
+/-- A reflection half with a full seam (the first row). Only the far row is
+trimmed, by l cells on the left and r cells on the right. -/
+def reflectionHalfMask (width height l r : Nat) : Board :=
+  cutEnds width (height-3) 0 0 l r
+
+private theorem reflectionHalfMask_counts (w h l r : Nat) (height : 3≤h) (fit : l+r<w) :
+    let b := reflectionHalfMask w h l r
+    area b + (l+r) = h*w ∧ (edges b).length + (h+w) = 2*area b := by
+  have H : h-3+3=h := by omega
+  simpa only [reflectionHalfMask,H,Nat.zero_add] using
+    cutEnds_counts w (h-3) 0 0 l r (by omega) fit
+
+/-- For odd k the reflected half leaves room for one final cell. -/
+theorem odd_reflection_half_counts (k l r : Nat) (hk : 3≤k) (odd : k%2=1)
+    (cut : l+r=(k-3)/2) :
+    let b := reflectionHalfMask (2*k) (k+2) l r
+    2*area b + 1 = target k ∧ (edges b).length=(2*k+1)*(2*k+1) := by
+  have geo := reflectionHalfMask_counts (2*k) (k+2) l r (by omega) (by omega)
+  dsimp only at geo ⊢
+  simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+    Nat.mul_left_comm k 2 k] at geo ⊢
+  omega
+
+/-- For even k the narrow seam has exactly one site per ordinary group. -/
+theorem even_reflection_half_counts (k l r : Nat) (hk : 2≤k) (even : k%2=0)
+    (cut : l+r=3*(k/2)) :
+    let b := reflectionHalfMask (2*k+1) (k+2) l r
+    2*area b = target k ∧ (edges b).length=(2*k+1)*(2*k+1) := by
+  have geo := reflectionHalfMask_counts (2*k+1) (k+2) l r (by omega) (by omega)
+  dsimp only at geo ⊢
+  simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+    Nat.mul_left_comm k 2 k] at geo ⊢
+  omega
+
+/-- A second even-k half has one more seam site and the same edge count. -/
+theorem wide_reflection_half_counts (k l r : Nat) (hk : 2≤k) (even : k%2=0)
+    (cut : l+r=k/2) :
+    let b := reflectionHalfMask (2*k+2) (k+1) l r
+    2*area b = target k ∧ (edges b).length=(2*k+1)*(2*k+1) := by
+  have geo := reflectionHalfMask_counts (2*k+2) (k+1) l r (by omega) (by omega)
+  dsimp only at geo ⊢
+  simp only [target,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+    Nat.mul_left_comm k 2 k] at geo ⊢
+  omega
+
 /-- Delete corner segments from the first and last rows of a square.
 The two corner cuts of each outer row have total lengths l+u and r+v. -/
 def cornerBoard (k l u r v : Nat) : Board :=
@@ -4973,9 +5018,47 @@ theorem optimal35_edges : (edges optimal35).length = 595 ∧ (edges optimal35).N
   have perm := edges_perm_required witness35_optimal.1 (by decide)
   exact ⟨by decide,perm.symm.nodup (required_nodup 35)⟩
 
-theorem verified_range (k : Nat) (hk : k ≤ 8) : IsMinimum (4*k+3) (target k) := by
-  have h : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 := by omega
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+/-- An 11 by 18 half-board with three corner cells removed (195 cells, 361 internal edges).
+Its seam covers 18 of the 19 ordinary groups, leaving only the mate pair (11, 12). -/
+def half39 : Board := [
+  [34, 6, 17, 15, 26, 8, 24, 31, 35, 9, 14, 37, 3, 19, 28, 2, 22, 29],
+  [18, 19, 26, 9, 34, 27, 5, 13, 37, 30, 33, 8, 15, 5, 31, 3, 5, 25],
+  [6, 11, 27, 4, 11, 39, 8, 30, 17, 11, 38, 32, 1, 28, 23, 25, 38, 6],
+  [9, 8, 19, 39, 14, 5, 36, 3, 1, 20, 21, 37, 10, 11, 18, 36, 17, 8],
+  [1, 25, 4, 21, 36, 30, 23, 8, 16, 13, 29, 1, 34, 36, 4, 33, 19, 10],
+  [36, 27, 10, 32, 9, 16, 37, 2, 21, 17, 2, 12, 24, 19, 31, 18, 15, 39],
+  [20, 14, 26, 39, 17, 29, 36, 13, 9, 22, 36, 15, 20, 29, 26, 13, 4, 24],
+  [26, 16, 32, 34, 28, 32, 12, 8, 29, 33, 7, 32, 33, 3, 18, 32, 5, 1],
+  [36, 24, 2, 25, 24, 11, 25, 21, 23, 16, 27, 30, 6, 24, 9, 19, 21, 33],
+  [31, 21, 7, 37, 33, 13, 22, 11, 9, 5, 35, 39, 1, 13, 27, 38, 3, 11],
+  [0, 0, 3, 27, 15, 21, 27, 29, 37, 11, 15, 37, 19, 7, 17, 23, 13, 0]]
+
+theorem design39 : HalfDesign 19 half39 := by unfold HalfDesign; decide
+
+private theorem seam39 : ∀ i : Fin 19, matePair i.val ∈ seamEdges (swapMate 39) half39 ∨
+    matePair i.val ∈ [(11, 12)] := by decide
+
+def core39 := doubled (swapMate 39) half39
+
+def optimal39 := fillAt core39 (17, 0) 11
+
+theorem witness39_optimal : Solves 39 optimal39 ∧ area optimal39 = 391 := by
+  have covered : ∀ z ∈ required 39, z ∈ edges core39 ∨ z = (11, 12) := by
+    intro z hz
+    simpa [core39] using design39.covers [(11, 12)] seam39 z hz
+  have step := finish_one_pair (n := 39) (a := 12) (d := 11) (b := core39) (p := (17, 0)) (q := (17, 1))
+    (by decide) (connected_of_check (ox := 9) (oy := 11) (by decide))
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) covered
+  have size : area core39 = 390 := by decide
+  exact ⟨step.1, by change area (fillAt core39 (17, 0) 11) = 391; rw [step.2, size]⟩
+
+theorem a39 : IsMinimum 39 391 := ⟨⟨optimal39, witness39_optimal⟩, lower_bound 9⟩
+
+theorem a39_value : a 39 = 391 := (minimum_iff_value (by decide)).mp a39
+
+theorem verified_range (k : Nat) (hk : k ≤ 9) : IsMinimum (4*k+3) (target k) := by
+  have h : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 := by omega
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact a3
   · exact a7
   · exact a11
@@ -4985,6 +5068,7 @@ theorem verified_range (k : Nat) (hk : k ≤ 8) : IsMinimum (4*k+3) (target k) :
   · exact a27
   · exact a31
   · exact a35
+  · exact a39
 
 def half31_250 : Board := [
   [31, 26, 23, 6, 7, 22, 13, 4, 10, 18, 11, 30, 27, 16, 20, 2],
@@ -5099,7 +5183,7 @@ theorem a39_bounds : 391 ≤ a 39 ∧ a 39 ≤ 393 := by
   obtain ⟨b,hb,sz⟩ := (minimum_a (n := 39) (by decide)).1
   exact ⟨sz ▸ lower_bound 9 b hb, witness39.2 ▸ (minimum_a (by decide)).2 board39 witness39.1⟩
 
-theorem verified_values (k : Nat) (hk : k ≤ 8) : a (4*k+3) = target k :=
+theorem verified_values (k : Nat) (hk : k ≤ 9) : a (4*k+3) = target k :=
   (minimum_iff_value (by omega)).mp (verified_range k hk)
 
 theorem a23_value : a 23 = 139 := (minimum_iff_value (by decide)).mp a23
@@ -5151,6 +5235,11 @@ theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
 #print axioms cyclicBoard_multiplicities
 #print axioms a35_value
 #print axioms a35_bounds
+#print axioms odd_reflection_half_counts
+#print axioms even_reflection_half_counts
+#print axioms wide_reflection_half_counts
+#print axioms a39_value
+#print axioms verified_values
 #print axioms a39_bounds
 #print axioms generated31_design
 #print axioms a31_value
