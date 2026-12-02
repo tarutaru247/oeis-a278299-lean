@@ -2692,6 +2692,462 @@ theorem minimum_of_repartitioned_stars (k : Nat) {b : Board} (size : area b=targ
   have pos : 0<v := by omega
   exact ⟨r,hr,v,hv,by simp [edge,Nat.ne_of_gt (bounds r hr).1,Nat.ne_of_gt pos,eq]⟩
 
+/-- A rectangle of width 2k+4 and height 2k+1, with k cells cut
+from the left of the first row and 2k from the left of the last. -/
+def stairMask (k : Nat) : Board := endCutBoard k k 0 (2*k) 0
+
+private def inStair (k x y : Nat) : Prop :=
+  x<2*k+4 ∧ y≤2*k ∧ (y=0 → k≤x) ∧ (y=2*k → 2*k≤x)
+
+private instance (k x y : Nat) : Decidable (inStair k x y) := by unfold inStair; infer_instance
+
+theorem stairMask_size (k : Nat) :
+    area (stairMask k)=target k ∧ (edges (stairMask k)).length=(required (4*k+3)).length :=
+  endCutBoard_counts k k 0 (2*k) 0 (by omega) (by omega) (by omega)
+
+private theorem stairMask_entry (k x y : Nat) (hk : 2≤k) :
+    (entry (stairMask k) (x,y)).getD 0 = if inStair k x y then 1 else 0 := by
+  have trim (l w : Nat) (fit : l<w) :
+      ((trimmed l (w-1-l) 0)[x]?).getD 0 = if l≤x ∧ x<w then 1 else 0 := by
+    simp only [trimmed,List.replicate_zero,List.append_nil,List.getElem?_append,
+      List.getElem?_replicate,List.length_replicate]
+    repeat' split
+    all_goals first | rfl | omega
+  cases k with
+  | zero => omega
+  | succ j =>
+    let w := 2*j+6
+    let top := trimmed (j+1) (w-1-(j+1)) 0
+    let bot := trimmed (2*(j+1)) (w-1-2*(j+1)) 0
+    let mid := List.replicate w 1
+    change ((top::(List.replicate (2*j+1) mid ++ [bot]))[y]?.bind (fun r => r[x]?)).getD 0 = _
+    simp only [inStair]
+    by_cases t : y=0
+    · subst y
+      simp only [List.getElem?_cons_zero,Option.bind_some]
+      change ((trimmed _ _ 0)[x]?).getD 0=_
+      rw [trim _ w (by dsimp [w]; omega)]
+      dsimp [w]
+      repeat' split
+      all_goals first | rfl | (simp_all <;> omega)
+    · rw [List.getElem?_cons,if_neg t,List.getElem?_append,List.length_replicate]
+      by_cases midRow : y-1<2*j+1
+      · simp only [if_pos midRow,List.getElem?_replicate,Option.bind_some,mid]
+        dsimp [w]
+        simp only [List.getElem?_replicate]
+        repeat' split
+        all_goals first | rfl | (simp_all <;> omega)
+      · rw [if_neg midRow,List.getElem?_cons]
+        by_cases last : y-1-(2*j+1)=0
+        · simp only [if_pos last,Option.bind_some]
+          change ((trimmed _ _ 0)[x]?).getD 0=_
+          rw [trim _ w (by dsimp [w]; omega)]
+          dsimp [w]
+          repeat' split
+          all_goals first | rfl | (simp_all <;> omega)
+        · simp [last]; split <;> omega
+
+private def startIndex (k y : Nat) (odd : Bool) :=
+  if y=0 then (k+(if odd then 0 else 1))/2 else if y=2*k then k else 0
+
+private def stairPoint (k : Nat) (odd : Bool) (y i : Nat) : Point :=
+  (2*(startIndex k y odd+i)+(y+(if odd then 1 else 0))%2,y)
+
+/-- Degrees in one row, from left to right on the selected parity. The two
+outer rows and the two rows immediately inside them meet the corner cuts. -/
+private def stairDegrees (k : Nat) (odd : Bool) (y : Nat) : List Nat :=
+  if y=0 then
+    if odd then (if k%2=1 then [2] else []) ++ List.replicate (k+1-k/2-k%2) 3 ++ [2]
+    else (if k%2=0 then [2] else []) ++ List.replicate (k+1-k/2) 3
+  else if y=2*k then (if odd then [3,2] else [2,3])
+  else if y=1 then
+    if odd then 2::(List.replicate ((k+1)/2-1) 3 ++ List.replicate (k+2-(k+1)/2) 4)
+    else List.replicate (k/2) 3 ++ List.replicate (k+1-k/2) 4 ++ [3]
+  else if y=2*k-1 then
+    if odd then 2::(List.replicate (k-1) 3 ++ [4,4]) else List.replicate k 3 ++ [4,3]
+  else if (y+(if odd then 1 else 0))%2=0 then 3::List.replicate (k+1) 4 else List.replicate (k+1) 4 ++ [3]
+
+private theorem stairDegrees_length (k y : Nat) (odd : Bool) (hk : 2≤k) (hy : y≤2*k) :
+    (stairDegrees k odd y).length=k+2-startIndex k y odd := by
+  cases odd <;> unfold stairDegrees startIndex
+  all_goals repeat' split
+  all_goals simp <;> omega
+
+private theorem stairPoint_inside (k y i : Nat) (odd : Bool) (hk : 2≤k) (hy : y≤2*k)
+    (hi : i<(stairDegrees k odd y).length) :
+    inStair k (stairPoint k odd y i).1 y ∧ ((stairPoint k odd y i).1+y)%2=(if odd then 1 else 0) := by
+  rw [stairDegrees_length k y odd hk hy] at hi
+  cases odd <;> simp only [stairPoint,startIndex,inStair,Prod.fst,Bool.false_eq_true,ite_true,ite_false] at *
+  all_goals split at hi <;> (try split at hi) <;> repeat' split
+  all_goals omega
+
+private def flag (p : Prop) [Decidable p] : Nat := if p then 1 else 0
+
+private theorem stairDegree_sides (k x y : Nat) (hk : 2≤k) (inside : inStair k x y) :
+    (neighborProfile (stairMask k) (x,y)).length =
+      flag (x+1<2*k+4) + flag (y<2*k ∧ (y+1=2*k → 2*k≤x)) +
+      flag (0<x ∧ (y=0 → k<x) ∧ (y=2*k → 2*k<x)) +
+      flag (0<y ∧ (y=1 → k≤x)) := by
+  have E : inStair k (x+1) y ↔ x+1<2*k+4 := by unfold inStair at *; omega
+  have S : inStair k x (y+1) ↔ y<2*k ∧ (y+1=2*k → 2*k≤x) := by unfold inStair at *; omega
+  have W (h : 0<x) : inStair k (x-1) y ↔ (y=0 → k<x) ∧ (y=2*k → 2*k<x) := by
+    unfold inStair at *; omega
+  have N (h : 0<y) : inStair k x (y-1) ↔ (y=1 → k≤x) := by unfold inStair at *; omega
+  simp only [neighborProfile,(sortProfile_perm _).length_eq,nearPoints,Prod.fst,Prod.snd,
+    List.map_append,List.filter_append,List.length_append,List.map_cons,List.map_nil]
+  by_cases west : 0<x <;> by_cases north : 0<y <;>
+    simp [west,north,stairMask_entry k _ _ hk,E,S,W,N,flag] <;>
+    repeat' split
+  all_goals simp_all <;> omega
+
+set_option maxHeartbeats 4500000 in
+private theorem stairDegree_at (k y i d : Nat) (odd : Bool) (hk : 2≤k) (hy : y≤2*k)
+    (hd : (stairDegrees k odd y)[i]?=some d) :
+    (neighborProfile (stairMask k) (stairPoint k odd y i)).length=d := by
+  have hi := (List.getElem?_eq_some_iff.mp hd).choose
+  have inside := (stairPoint_inside k y i odd hk hy hi).1
+  rw [show stairPoint k odd y i=((stairPoint k odd y i).1,y) from rfl,stairDegree_sides _ _ _ hk inside]
+  rw [stairDegrees_length k y odd hk hy] at hi
+  have p0 : 2*k≠0 := by omega
+  have p1 : 1≠2*k := by omega
+  have p2 : 2*k-1≠0 := by omega
+  have p3 : 2*k-1≠2*k := by omega
+  have p4 : 2*k-1≠1 := by omega
+  cases odd <;> by_cases a : y=0 <;> by_cases b : y=2*k <;> by_cases c : y=1 <;>
+    by_cases e : y=2*k-1 <;> try omega
+  all_goals by_cases f : y%2=0 <;> by_cases w : (y+1)%2=0 <;> by_cases v : k%2=0 <;> by_cases g : k%2=1 <;> try omega
+  all_goals simp (disch := omega) [stairDegrees,startIndex,stairPoint,flag,a,b,c,e,f,w,v,g,p0,p1,p2,p3,p4,
+      List.getElem?_append,List.getElem?_cons,List.getElem?_replicate] at hd hi ⊢
+  all_goals repeat' split at hd <;> try contradiction
+  all_goals try simp only [Option.some.injEq,reduceCtorEq] at hd
+  all_goals repeat' split <;> try omega
+  all_goals omega
+
+private def stairRows (k : Nat) : List Nat :=
+  [0,1] ++ (List.range (2*k-3)).map (·+2) ++ [2*k-1,2*k]
+
+/-- All occupied sites of the chosen parity, in row order. -/
+def stairCenters (k : Nat) (odd : Bool) : List Point :=
+  (stairRows k).flatMap fun y => (List.range (stairDegrees k odd y).length).map (stairPoint k odd y)
+
+private theorem stairRows_spec (k : Nat) (hk : 2≤k) :
+    (stairRows k).Nodup ∧ ∀ y, y∈stairRows k ↔ y≤2*k := by
+  have mid {y : Nat} : y∈(List.range (2*k-3)).map (·+2) ↔ 2≤y ∧ y<2*k-1 := by
+    simp only [List.mem_map,List.mem_range]
+    constructor
+    · rintro ⟨i,hi,rfl⟩; omega
+    · intro h; exact ⟨y-2,by omega,by omega⟩
+  have nd : ((List.range (2*k-3)).map (·+2)).Nodup := List.pairwise_map.mpr
+    (List.nodup_range.imp (by intro i j ne eq; exact ne (by omega)))
+  constructor
+  · apply List.pairwise_append.mpr
+    refine ⟨List.pairwise_append.mpr ⟨by decide,nd,?_⟩,?_,?_⟩
+    · intro a ha b hb
+      simp at ha
+      have := mid.mp hb
+      omega
+    · simp [List.Nodup]; omega
+    · intro a ha b hb
+      rcases List.mem_append.mp ha with ha|ha
+      · simp at ha hb; omega
+      · have := mid.mp ha; simp at hb; omega
+  · intro y
+    simp [stairRows,mid]
+    omega
+
+theorem stairCenters_spec (k : Nat) (odd : Bool) (hk : 2≤k) :
+    (stairCenters k odd).Nodup ∧ ∀ p : Point, p∈stairCenters k odd ↔
+      (p.1+p.2)%2=(if odd then 1 else 0) ∧ 0<(entry (stairMask k) p).getD 0 := by
+  obtain ⟨nd,rows⟩ := stairRows_spec k hk
+  constructor
+  · apply List.pairwise_flatMap.mpr
+    constructor
+    · intro y _
+      exact List.pairwise_map.mpr (List.nodup_range.imp (by
+        intro i j ne eq
+        have eq' := congrArg Prod.fst eq
+        simp only [stairPoint] at eq'; omega))
+    · apply nd.imp
+      intro y z ne p hp q hq eq
+      obtain ⟨i,_,rfl⟩ := List.mem_map.mp hp
+      obtain ⟨j,_,rfl⟩ := List.mem_map.mp hq
+      exact ne (congrArg Prod.snd eq)
+  · rintro ⟨x,y⟩
+    rw [stairMask_entry _ _ _ hk]
+    constructor
+    · intro h
+      obtain ⟨z,hz,h⟩ := List.mem_flatMap.mp h
+      obtain ⟨i,hi,e⟩ := List.mem_map.mp h
+      obtain ⟨ex,ey⟩ := Prod.mk.inj e
+      obtain ⟨inside,even⟩ := stairPoint_inside k z i odd hk ((rows z).mp hz) (List.mem_range.mp hi)
+      change 2*(startIndex k z odd+i)+(z+(if odd then 1 else 0))%2=x at ex
+      change z=y at ey
+      subst x; subst y
+      change inStair k (2*(startIndex k z odd+i)+(z+(if odd then 1 else 0))%2) z at inside
+      exact ⟨even,by rw [if_pos inside]; decide⟩
+    · rintro ⟨even,occ⟩
+      split at occ <;> try contradiction
+      rename_i inside
+      simp only [inStair] at inside
+      have p0 : 2*k≠0 := by omega
+      change (x+y)%2=(if odd then 1 else 0) at even
+      apply List.mem_flatMap.mpr
+      refine ⟨y,(rows y).mpr inside.2.1,List.mem_map.mpr ⟨x/2-startIndex k y odd,List.mem_range.mpr ?_,?_⟩⟩
+      · rw [stairDegrees_length k y odd hk inside.2.1]
+        cases odd <;> simp only [Bool.false_eq_true,ite_false,ite_true] at even <;> by_cases t : y=0 <;> by_cases b : y=2*k <;> simp [startIndex,t,b,p0] <;> omega
+      · simp only [stairPoint,Prod.mk.injEq,true_and,and_true]
+        cases odd <;> simp only [Bool.false_eq_true,ite_false,ite_true] at even <;> by_cases t : y=0 <;> by_cases b : y=2*k <;> simp [startIndex,t,b,p0] <;> omega
+
+private theorem uniform_flat_count {α : Type} (xs : List α) (f : α → List Nat) (d a : Nat)
+    (const : ∀ x∈xs, (f x).count d=a) : (xs.flatMap f).count d=xs.length*a := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.flatMap_cons,List.count_append,const x (by simp),ih (by simp_all),List.length_cons,Nat.add_mul,Nat.one_mul,Nat.add_comm]
+
+private theorem stair_degrees_list (k : Nat) (odd : Bool) (hk : 2≤k) :
+    ((stairCenters k odd).map (fun p => (neighborProfile (stairMask k) p).length)) =
+      (stairRows k).flatMap (stairDegrees k odd) := by
+  rw [stairCenters,List.map_flatMap]
+  unfold List.flatMap
+  apply congrArg List.flatten
+  apply List.map_eq_map_iff.mpr
+  intro y hy
+  apply List.ext_getElem (by simp)
+  intro i hi hj
+  simp only [List.getElem_map,List.getElem_range]
+  exact stairDegree_at k y i _ odd hk ((stairRows_spec k hk).2 y |>.mp hy) (List.getElem?_eq_getElem hj)
+
+/-- Degree histogram on either checkerboard class of the staircase. -/
+def stairInventory (k d : Nat) (odd : Bool) : Nat :=
+  if d=2 then (if odd then 4+k%2 else 1+(if k%2=0 then 1 else 0))
+  else if d=3 then (if odd then 4*k-3 else 4*k+1)
+  else if d=4 then (2*k-3)*(k+1) +
+    (if odd then k+2-(k+1)/2+2 else (k+1-k/2)+1) else 0
+
+theorem stair_degree_count (k d : Nat) (odd : Bool) (hk : 2≤k) :
+    ((stairCenters k odd).map (fun p => (neighborProfile (stairMask k) p).length)).count d =
+      stairInventory k d odd := by
+  rw [stair_degrees_list k odd hk]
+  let mid := fun j => stairDegrees k odd (j+2)
+  have M := uniform_flat_count (List.range (2*k-3)) mid d
+    ((if d=3 then 1 else 0)+(if d=4 then k+1 else 0)) (by
+    intro j hj
+    have bound := List.mem_range.mp hj
+    have e : j+2≠2*k := by omega
+    have f : j+2≠2*k-1 := by omega
+    have g : j+2≠0 := by omega
+    have h : j+2≠1 := by omega
+    cases odd <;> simp only [mid,stairDegrees,if_neg g,if_neg e,if_neg h,if_neg f,Bool.false_eq_true,ite_true,ite_false]
+    all_goals split <;> simp only [List.count_cons,List.count_append,List.count_replicate,List.count_nil]
+    all_goals by_cases a : 3=d <;> by_cases b : 4=d <;> subst_vars <;>
+      simp_all only [beq_iff_eq,ite_true,ite_false,beq_self_eq_true,reduceCtorEq] <;>
+      (repeat' split) <;> omega)
+  unfold stairRows
+  simp only [List.flatMap_append,List.flatMap_map,List.flatMap_cons,List.flatMap_nil,
+    List.append_nil,List.count_append]
+  change _ + _ + ((List.range (2*k-3)).flatMap mid).count d + _ = _
+  rw [M,List.length_range]
+  have A : 1≠2*k := by omega
+  have B : 1≠2*k-1 := by omega
+  have C : 2*k-1≠0 := by omega
+  have D : 2*k-1≠2*k := by omega
+  have E : 2*k≠0 := by omega
+  have F : 2*k-1≠1 := by omega
+  have zeros : 0≠2*k := by omega
+  cases odd <;> by_cases p : k%2=0 <;> by_cases q : k%2=1 <;> try omega
+  all_goals simp [stairInventory,stairDegrees,List.count_replicate,List.count_cons,
+    A,B,C,D,E,F,zeros,p,q,beq_iff_eq]
+  all_goals by_cases a : d=2 <;> by_cases b : d=3 <;> by_cases c : d=4 <;>
+    subst_vars <;> simp_all only [beq_self_eq_true,ite_true,ite_false,reduceCtorEq] <;>
+    (repeat' split) <;> simp_all <;> omega
+
+/-- Consecutive cyclic opponents of c, partitioned into prescribed sizes. -/
+private def cutArcs (n c : Nat) (odd : Bool) : Nat → List Nat → List (Nat × List Nat)
+  | _, [] => []
+  | start, s::ss =>
+    (c+1,sortProfile ((List.range s).map fun i => (if odd then (n+c-(start+i+1))%n+1 else (c+start+i+1)%n+1))) ::
+      cutArcs n c odd (start+s) ss
+
+private theorem cutArcs_sizes (n c start : Nat) (odd : Bool) (ss : List Nat) :
+    (cutArcs n c odd start ss).map (fun r => r.2.length)=ss := by
+  induction ss generalizing start with
+  | nil => rfl
+  | cons s ss ih => simp [cutArcs,ih,(sortProfile_perm _).length_eq]
+
+private theorem cutArcs_contact (n c start : Nat) (odd : Bool) (ss : List Nat) {i : Nat} (hi : i<ss.sum) :
+    ∃ r∈cutArcs n c odd start ss, r.1=c+1 ∧ (if odd then (n+c-(start+i+1))%n+1 else (c+start+i+1)%n+1)∈r.2 := by
+  induction ss generalizing start i with
+  | nil => simp at hi
+  | cons s ss ih =>
+    by_cases h : i<s
+    · refine ⟨_,List.mem_cons_self,rfl,(sortProfile_perm _).mem_iff.mpr ?_⟩
+      exact List.mem_map.mpr ⟨i,List.mem_range.mpr h,rfl⟩
+    · have hb : i-s<ss.sum := by simp only [List.sum_cons] at hi; omega
+      obtain ⟨r,hr,eq,mem⟩ := ih (start+s) hb
+      exact ⟨r,List.mem_cons_of_mem _ hr,eq,by simpa [show c+(start+s)+(i-s)=c+start+i by omega,show start+s+(i-s)=start+i by omega] using mem⟩
+
+private def fullBase (k : Nat) (odd : Bool) := if k%2=(if odd then 1 else 0) then 0 else 2*k+1
+private def splitBase (k : Nat) (odd : Bool) := if k%2=(if odd then 1 else 0) then 2*k+1 else 0
+
+private def shortCount (odd : Bool) : Nat := if odd then 3 else 1
+
+private def exceptionalSizes (k : Nat) (odd : Bool) : List Nat :=
+  if k%2=0 then 2::3::List.replicate (k/2-1) 4
+  else if odd then 2::2::3::List.replicate (k/2-1) 4 else 3::List.replicate (k/2) 4
+
+/-- The even side partitions outgoing arcs. The odd side partitions incoming
+arcs. Replacing a block of four and a block of two by two triples supplies
+the degree-three sites without changing the assigned color pairs. -/
+private def stairPlans (k : Nat) (odd : Bool) : List (Nat × List Nat) :=
+  let t := k/2
+  let m := 2*k+1
+  let u := shortCount odd
+  (List.range m).map (fun i => (fullBase k odd+i,List.replicate (t+k%2) 4)) ++
+    (List.range u).map (fun i => (splitBase k odd+i,2::List.replicate t 4)) ++
+    (List.range (m-u)).map (fun i => (splitBase k odd+u+i,3::3::List.replicate (t-1) 4)) ++
+    [(4*k+2,exceptionalSizes k odd)]
+
+def stairStars (k : Nat) (odd : Bool) : List (Nat × List Nat) :=
+  (stairPlans k odd).flatMap fun s => cutArcs (4*k+3) s.1 odd 0 s.2
+
+private def sideReach (k c : Nat) (odd : Bool) :=
+  if odd then 4*k+2-cyclicReach (2*k+1) c else cyclicReach (2*k+1) c
+
+private theorem stairPlans_reach (k c : Nat) (odd : Bool) (hk : 2≤k) (hc : c<4*k+3) :
+    ∃ s∈stairPlans k odd, s.1=c ∧ s.2.sum=sideReach k c odd := by
+  let m := 2*k+1
+  let u := shortCount odd
+  let F := List.replicate (k/2+k%2) 4
+  let U := 2::List.replicate (k/2) 4
+  let T := 3::3::List.replicate (k/2-1) 4
+  have uf : u≤m := by cases odd <;> dsimp [u,m,shortCount] <;> omega
+  have inc (c : Nat) (s : List Nat) (h :
+      (∃ i<m, fullBase k odd+i=c ∧ s=F) ∨
+      (∃ i<u, splitBase k odd+i=c ∧ s=U) ∨
+      (∃ i<m-u, splitBase k odd+u+i=c ∧ s=T) ∨ (c=4*k+2 ∧ s=exceptionalSizes k odd)) :
+      (c,s)∈stairPlans k odd := by
+    simp only [stairPlans,List.mem_append,List.mem_cons,List.mem_nil_iff,or_false,List.mem_map,
+      List.mem_range,Prod.mk.injEq]
+    rcases h with ⟨i,hi,e,rfl⟩|⟨i,hi,e,rfl⟩|⟨i,hi,e,rfl⟩|⟨rfl,rfl⟩
+    · exact Or.inl (Or.inl (Or.inl ⟨i,hi,e,rfl⟩))
+    · exact Or.inl (Or.inl (Or.inr ⟨i,hi,e,rfl⟩))
+    · exact Or.inl (Or.inr ⟨i,hi,e,rfl⟩)
+    · exact Or.inr ⟨rfl,rfl⟩
+  by_cases last : c=4*k+2
+  · refine ⟨_,inc c _ (Or.inr (Or.inr (Or.inr ⟨last,rfl⟩))),rfl,?_⟩
+    cases odd <;> by_cases p : k%2=0 <;> simp [exceptionalSizes,sideReach,p,cyclicReach,last] <;> (repeat' split) <;> omega
+  by_cases full : fullBase k odd≤c ∧ c<fullBase k odd+m
+  · refine ⟨_,inc c F (Or.inl ⟨c-fullBase k odd,by omega,by omega,rfl⟩),rfl,?_⟩
+    cases odd <;> by_cases p : k%2=0 <;> by_cases q : k%2=1 <;> try omega
+    all_goals simp [fullBase,m,p,q] at full
+    all_goals simp [F,sideReach,cyclicReach] <;> (repeat' split) <;> omega
+  have window : splitBase k odd≤c ∧ c<splitBase k odd+m := by
+    by_cases e : k%2=(if odd then 1 else 0) <;> simp [fullBase,splitBase,e,m] at full ⊢ <;> omega
+  by_cases first : c<splitBase k odd+u
+  · refine ⟨_,inc c U (Or.inr (Or.inl ⟨c-splitBase k odd,by omega,by omega,rfl⟩)),rfl,?_⟩
+    cases odd <;> by_cases p : k%2=0 <;> by_cases q : k%2=1 <;> try omega
+    all_goals simp [splitBase,m,p,q] at window
+    all_goals simp [U,sideReach,cyclicReach] <;> (repeat' split) <;> omega
+  · refine ⟨_,inc c T (Or.inr (Or.inr (Or.inl ⟨c-(splitBase k odd+u),by omega,by omega,rfl⟩))),rfl,?_⟩
+    cases odd <;> by_cases p : k%2=0 <;> by_cases q : k%2=1 <;> try omega
+    all_goals simp [splitBase,m,p,q] at window
+    all_goals simp [T,sideReach,cyclicReach] <;> (repeat' split) <;> omega
+
+private theorem stairStars_contact (k c i : Nat) (odd : Bool) (hk : 2≤k) (hc : c<4*k+3)
+    (hi : i<sideReach k c odd) :
+    ∃ r∈stairStars k odd, r.1=c+1 ∧
+      (if odd then (4*k+3+c-(i+1))%(4*k+3)+1 else (c+i+1)%(4*k+3)+1)∈r.2 := by
+  obtain ⟨s,hs,e,sum⟩ := stairPlans_reach k c odd hk hc
+  obtain ⟨r,hr,eq,mem⟩ := cutArcs_contact (4*k+3) s.1 0 odd s.2 (i:=i) (by omega)
+  exact ⟨r,List.mem_flatMap.mpr ⟨s,hs,hr⟩,by simpa [e] using eq,by simpa [e] using mem⟩
+
+/-- Each required pair occurs in the two designs with complementary roles.
+The even center of color u requests v and an odd center of color v requests u. -/
+theorem stairStars_both_sides (k : Nat) (hk : 2≤k) (z : Pair) (hz : z∈required (4*k+3)) :
+    ∃ r∈stairStars k false, ∃ s∈stairStars k true,
+      s.1∈r.2 ∧ r.1∈s.2 ∧ z∈edge r.1 s.1 := by
+  obtain ⟨a,d⟩ := z
+  obtain ⟨ap,lt,dn⟩ := (mem_required _ _ _).mp hz
+  have order := cyclic_reach_orientation (2*k+1) (a-1) (d-1) (by omega) (by omega)
+  have ep : (a,d)∈edge a d := by
+    simp [edge,Nat.ne_of_gt ap,show d≠0 by omega,Nat.min_eq_left (by omega : a≤d),Nat.max_eq_right (by omega : a≤d)]
+  have ea : a-1+1=a := by omega
+  have ed : d-1+1=d := by omega
+  by_cases f : d-a≤cyclicReach (2*k+1) (a-1)
+  · obtain ⟨r,hr,e,h⟩ := stairStars_contact k (a-1) (d-a-1) false hk (by omega) (by simpa [sideReach] using (show d-a-1<cyclicReach (2*k+1) (a-1) by omega))
+    obtain ⟨s,hs,g,j⟩ := stairStars_contact k (d-1) (d-a-1) true hk (by omega) (by simp [sideReach]; omega)
+    have A : a-1+(d-a-1)+1=d-1 := by omega
+    have B : 4*k+3+(d-1)-(d-a-1+1)=a-1+(4*k+3) := by omega
+    simp only [Bool.false_eq_true,ite_false,A,Nat.mod_eq_of_lt (by omega : d-1<4*k+3),ed] at h
+    simp only [ite_true,B,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega : a-1<4*k+3),ea] at j
+    exact ⟨r,hr,s,hs,by simpa [g,ed] using h,by simpa [e,ea] using j,by rwa [e,g,ea,ed]⟩
+  · obtain ⟨r,hr,e,h⟩ := stairStars_contact k (d-1) (4*k+2-(d-a)) false hk (by omega) (by simp [sideReach]; omega)
+    obtain ⟨s,hs,g,j⟩ := stairStars_contact k (a-1) (4*k+2-(d-a)) true hk (by omega) (by simp [sideReach]; omega)
+    have A : d-1+(4*k+2-(d-a))+1=a-1+(4*k+3) := by omega
+    have B : 4*k+3+(a-1)-(4*k+2-(d-a)+1)=d-1 := by omega
+    simp only [Bool.false_eq_true,ite_false,A,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega : a-1<4*k+3),ea] at h
+    simp only [ite_true,B,Nat.mod_eq_of_lt (by omega : d-1<4*k+3),ed] at j
+    exact ⟨r,hr,s,hs,by simpa [g,ea] using h,by simpa [e,ed] using j,by rw [e,g,ea,ed,edge_comm]; exact ep⟩
+
+private theorem stairStars_sizes (k : Nat) (odd : Bool) :
+    (stairStars k odd).map (fun r => r.2.length)=(stairPlans k odd).flatMap Prod.snd := by
+  simp only [stairStars,List.map_flatMap,cutArcs_sizes]
+
+private theorem stair_four_count (k : Nat) (odd : Bool) (hk : 2≤k) :
+    (2*k+1)*(k/2+k%2)+(shortCount odd)*(k/2)+(2*k+1-shortCount odd)*(k/2-1)+
+      (if k%2=0 then k/2-1 else if odd then k/2-1 else k/2) =
+    (2*k-3)*(k+1)+(if odd then k+2-(k+1)/2+2 else (k+1-k/2)+1) := by
+  let u := k/2-1
+  have A : k/2=u+1 := by dsimp [u]; omega
+  have short (b : Bool) : shortCount b=if b then 3 else 1 := rfl
+  by_cases p : k%2=0
+  · have B : k=2*u+2 := by omega
+    have C : 2*k-3=4*u+1 := by omega
+    have D : k+1-k/2=u+2 := by omega
+    have E : k+2-(k+1)/2=u+3 := by omega
+    have F : 2*k+1-3=4*u+2 := by omega
+    have G : 2*k+1-1=4*u+4 := by omega
+    cases odd <;> simp only [short,ite_true,ite_false,Bool.false_eq_true,if_pos p]
+    all_goals first | rw [F,C,E] | rw [G,C,D]
+    all_goals rw [A,p,B]
+    all_goals simp only [Nat.add_sub_cancel,Nat.add_zero,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+      Nat.mul_left_comm u 2 u,Nat.mul_left_comm u 4 u] <;> omega
+  · have q : k%2=1 := by omega
+    have B : k=2*u+3 := by omega
+    have C : 2*k-3=4*u+3 := by omega
+    have D : k+1-k/2=u+3 := by omega
+    have E : k+2-(k+1)/2=u+3 := by omega
+    have F : 2*k+1-3=4*u+4 := by omega
+    have G : 2*k+1-1=4*u+6 := by omega
+    cases odd <;> simp only [short,ite_true,ite_false,Bool.false_eq_true,if_neg p]
+    all_goals first | rw [F,C,E] | rw [G,C,D]
+    all_goals rw [A,q,B]
+    all_goals simp only [Nat.add_sub_cancel,Nat.add_zero,Nat.add_mul,Nat.mul_add,Nat.one_mul,Nat.mul_one,Nat.mul_assoc,
+      Nat.mul_left_comm u 2 u,Nat.mul_left_comm u 4 u] <;> omega
+
+theorem stair_star_count (k d : Nat) (odd : Bool) (hk : 2≤k) :
+    ((stairStars k odd).map (fun r => r.2.length)).count d=stairInventory k d odd := by
+  rw [stairStars_sizes]
+  let t := k/2
+  have G (m : Nat) (ns : List Nat) :
+      ((List.range m).flatMap (fun _ => ns)).count d=m*ns.count d := by
+    simpa using uniform_flat_count (List.range m) (fun _ => ns) d (ns.count d) (by simp)
+  simp only [stairPlans,List.flatMap_append,List.flatMap_map,List.flatMap_cons,List.flatMap_nil,
+    List.append_nil,List.count_append,Prod.snd,G,List.count_replicate,List.count_cons,List.count_nil]
+  have four := stair_four_count k odd hk
+  cases odd <;>
+  by_cases p : k%2=0 <;> by_cases a : d=2 <;> by_cases b : d=3 <;> by_cases c : d=4 <;>
+    subst_vars <;> simp_all [stairInventory,shortCount,exceptionalSizes,List.count_replicate,List.count_cons,beq_iff_eq] <;>
+    (repeat' split) <;> omega
+
+/-- On each parity class of the staircase the multiset of vertex degrees agrees
+with the multiset of requested block sizes. -/
+theorem stair_degrees_match (k : Nat) (odd : Bool) (hk : 2≤k) :
+    ((stairCenters k odd).map (fun p => (neighborProfile (stairMask k) p).length)).Perm
+      ((stairStars k odd).map (fun r => r.2.length)) :=
+  List.perm_iff_count.mpr (fun d => (stair_degree_count k d odd hk).trans (stair_star_count k d odd hk).symm)
+
 /-- The two permutations give the row and column offsets in a cyclic coloring. -/
 private def stripeRowOffset (k y : Nat) := if y%2 = 0 then y else 2*k+2-y
 private def stripeZigzag (k x : Nat) := if x%2 = 0 then x/2 else k-x/2
@@ -5193,6 +5649,9 @@ theorem a27_value : a 27 = 190 := (minimum_iff_value (by decide)).mp a27
 theorem a31_values : a 31 = 249 ∨ a 31 = 250 :=
   a31_cases.imp (minimum_iff_value (by decide)).mp (minimum_iff_value (by decide)).mp
 
+#print axioms stair_degree_count
+#print axioms stairStars_both_sides
+#print axioms stair_degrees_match
 #print axioms conjecture_iff_star_certificates
 #print axioms affine_interior_profile
 #print axioms cyclicStars_exact
