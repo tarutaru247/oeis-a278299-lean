@@ -5926,6 +5926,222 @@ theorem compact_bounds_all (k : Nat) :
 #print axioms compactBoard_solves
 #print axioms compactBoard_area
 #print axioms compact_bounds_all
+
+/-- An odd-k family on the target-size square with a cut in its last row.
+Coordinates (x,y) are measured in the same direction as stripeLabel. -/
+private def oddBoundaryLabel (k x y : Nat) : Nat :=
+  if x=k-1 ∧ 2≤y ∧ y≤k+1 ∧ y%2=0 then 4*k+4-y
+  else if x=k ∧ y≤k ∧ y%2=1 then y+2
+  else if x=k+1 ∧ y≤k ∧ y%2=1 then 4*k+3-y
+  else if y=k ∧ k+1≤x ∧ x≤2*k ∧ x%2=0 then 4*k+4-x
+  else if x=2*k+1 ∧ k+2≤y ∧ y≤2*k+1 ∧ (y-k)%2=0 then y-k+1
+  else tradeLabel k y x
+
+private def oddEndChange (k : Nat) (p : Point) : Option Nat :=
+  if p=(k+1,1) ∨ p=(2*k+1,k-2) ∨ p=(2*k-2,k+2) then some (2*k+1)
+  else if p=(k-2,2) ∨ p=(k-1,2*k) ∨ p=(k+2,2*k+1) then some 3
+  else if p=(k-1,2) then some 6
+  else if p=(2*k+1,k+2) ∨ p=(k-3,2*k-1) then some (4*k+2)
+  else if p=(0,2) ∨ p=(k-1,k+1) ∨ p=(2,2*k-1) then some (k+5)
+  else if p=(k-2,k-2) ∨ p=(k-3,k) then some (k+1)
+  else if p=(k-1,k+2) then some (k+2)
+  else if p=(0,2*k-3) ∨ p=(1,2*k-1) then some (3*k+3)
+  else none
+
+private def oddGridLabel (k x y : Nat) :=
+  if y=0 then (if x≤k then (if x=k-1 then 4*k+3 else 0) else tradeLabel k 0 x)
+  else (oddEndChange k (x,y)).getD (oddBoundaryLabel k x y)
+
+private def oddGridRow (k i : Nat) : Row :=
+  (List.range (2*k+2)).map fun j => oddGridLabel k (2*k+1-j) (2*k+1-i)
+
+def oddGrid (k : Nat) : Board := (List.range (2*k+2)).map (oddGridRow k)
+
+private theorem odd_label_bounds (k x y : Nat) (hk : 7≤k) :
+    oddGridLabel k x y≤4*k+3 ∧
+      (oddGridLabel k x y=0 ↔ y=0 ∧ x≤k ∧ x≠k-1) := by
+  have base := trade_label_bounds k y x
+  by_cases Y : y=0
+  · subst y
+    simp only [oddGridLabel,ite_true,true_and]
+    by_cases X : x≤k
+    · rw [if_pos X]; split <;> simp_all
+    · rw [if_neg X]; exact ⟨base.1,by rw [base.2]; simp [X]⟩
+  let valid := fun c : Nat => 0<c ∧ c≤4*k+3
+  have pick (P : Prop) [Decidable P] (a b : Nat) (yes : P → valid a) (no : valid b) :
+      valid (if P then a else b) := by split <;> simp_all
+  have body : valid (oddBoundaryLabel k x y) := by
+    unfold oddBoundaryLabel
+    have B : valid (tradeLabel k y x) := by dsimp [valid]; omega
+    repeat' first | exact B | apply pick
+    all_goals try intro h
+    all_goals dsimp [valid]; omega
+  have choose (P : Prop) [Decidable P] (v : Nat) (b : Option Nat)
+      (yes : valid v) (no : valid (b.getD (oddBoundaryLabel k x y))) :
+      valid ((if P then some v else b).getD (oddBoundaryLabel k x y)) := by split <;> assumption
+  have pos : valid (oddGridLabel k x y) := by
+    rw [oddGridLabel,if_neg Y,oddEndChange]
+    repeat' apply choose
+    all_goals first | exact body | (dsimp [valid]; omega)
+  exact ⟨pos.2,by have := pos.1; omega⟩
+
+private def oddGridBody (k : Nat) := (List.range (2*k+1)).map (oddGridRow k)
+
+private theorem oddGrid_split (k : Nat) :
+    oddGrid k=oddGridBody k ++ [oddGridRow k (2*k+1)] := by
+  change (List.range ((2*k+1)+1)).map _ = _
+  simp [List.range_succ,oddGridBody]
+
+private theorem oddGrid_body_rows (k : Nat) (hk : 7≤k) {r : Row} (hr : r∈oddGridBody k) :
+    r.length=2*k+2 ∧ ∀ c∈r,c≠0 := by
+  obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hr
+  have Y := List.mem_range.mp hi
+  refine ⟨by simp [oddGridRow],?_⟩
+  intro c hc
+  obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+  have h := (odd_label_bounds k (2*k+1-j) (2*k+1-i) hk).2
+  omega
+
+theorem oddGrid_connected (k : Nat) (hk : 7≤k) : Connected (oddGrid k) := by
+  rw [oddGrid_split]; apply connected_append_row
+  · apply connected_full_rows
+    · intro eq
+      have len := congrArg List.length eq
+      simp [oddGridBody] at len
+    · intro r hr eq
+      have h := (oddGrid_body_rows k hk hr).1
+      simp [eq] at h
+    · exact fun r hr => (oddGrid_body_rows k hk hr).2
+  · intro p hp
+    obtain ⟨⟨c,j⟩,hj,out⟩ := List.mem_filterMap.mp hp
+    have len := (List.mem_zipIdx' hj).1
+    have jb : j<2*k+2 := by simpa [oddGridRow] using len
+    by_cases zero : c=0
+    · simp [zero] at out
+    · have point : (j,(oddGridBody k).length)=p := by simpa [zero] using out
+      subst p
+      refine ⟨(j,2*k),?_,by simp [oddGridBody,adjacent]⟩
+      apply site_of_entry (c := oddGridLabel k (2*k+1-j) (2*k+1-2*k))
+      · simp [entry,oddGridBody,oddGridRow,List.getElem?_map,
+          List.getElem?_range (by omega : 2*k<2*k+1),List.getElem?_range jb]
+      · have h := (odd_label_bounds k (2*k+1-j) (2*k+1-2*k) hk).2
+        omega
+
+theorem oddGrid_area (k : Nat) (hk : 7≤k) :
+    area (oddGrid k)=target k := by
+  let f := fun j => oddGridLabel k (2*k+1-j) 0
+  have row (xs : List Nat) :
+      cells (xs.map f) = (xs.filter (fun j => decide (j<k+1 ∨ j=k+2))).length := by
+    induction xs with
+    | nil => rfl
+    | cons j xs ih =>
+      have h := (odd_label_bounds k (2*k+1-j) 0 hk).2
+      simp only [List.map_cons,cells,List.filter_cons,ih]
+      by_cases valid : j<k+1 ∨ j=k+2
+      · have H : f j≠0 := by dsimp [f]; omega
+        simp [valid,H,Nat.add_comm]
+      · have H : f j=0 := by dsimp [f]; apply h.mpr; omega
+        simp [valid,H]
+  have strip : ((List.range (2*k+2)).filter (fun j => decide (j<k+1 ∨ j=k+2))).length=k+2 := by
+    rw [show 2*k+2=(k+1)+(k+1) by omega,List.range_add,List.filter_append]
+    have first : (List.range (k+1)).filter (fun j => decide (j<k+1 ∨ j=k+2))=List.range (k+1) :=
+      List.filter_eq_self.mpr (fun j hj => by simp [List.mem_range.mp hj])
+    rw [first,List.length_append,List.length_range,List.filter_map]
+    have eq : (fun j => decide (k+1+j<k+1 ∨ k+1+j=k+2)) = (fun j => j==1) := by
+      funext j; apply Bool.eq_iff_iff.mpr; simp; omega
+    simp only [Function.comp_def,eq,List.length_map]
+    change k+1 + ((List.range (k+1)).filter (fun j => j==1)).length=k+2
+    have R : k+1=2+(k-1) := by omega
+    rw [show List.range (k+1)=List.range 2 ++ (List.range (k-1)).map (2+·) by rw [←List.range_add,R],List.filter_append]
+    have tail : (((List.range (k-1)).map (2+·)).filter (fun j => j==1))=[] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro j hj
+      obtain ⟨i,_,rfl⟩ := List.mem_map.mp hj
+      simp; omega
+    rw [tail,List.append_nil]
+    change k+1+1=k+2
+    omega
+  rw [oddGrid_split,area_append,area_full_rows (oddGridBody k) (2*k+2)
+    (fun _ h => (oddGrid_body_rows k hk h).1) (fun _ h => (oddGrid_body_rows k hk h).2)]
+  have last : cells (oddGridRow k (2*k+1))=k+2 := by
+    simpa only [oddGridRow,Nat.sub_self,f,strip] using row (List.range (2*k+2))
+  simp only [oddGridBody,List.length_map,List.length_range,area,last,target,Nat.add_mul,Nat.mul_add,
+    Nat.one_mul,Nat.mul_one,Nat.mul_assoc,Nat.mul_left_comm k 2 k,Nat.add_zero]
+  omega
+
+private def pairIndex (n : Nat) (p : Pair) := p.1 + (n+1)*p.2
+private def pairMask (n : Nat) : List Pair → Nat
+  | [] => 0
+  | p::ps => (if p.1≤n then 2^(pairIndex n p) else 0) ||| pairMask n ps
+
+private theorem pairMask_sound (n : Nat) (ps : List Pair) (p : Pair) (small : p.1≤n)
+    (h : (pairMask n ps).testBit (pairIndex n p)=true) : p∈ps := by
+  induction ps with
+  | nil => simp [pairMask] at h
+  | cons q qs ih =>
+    rw [pairMask,Nat.testBit_or,Bool.or_eq_true] at h
+    rcases h with h|h
+    · split at h
+      · rename_i good
+        rw [Nat.testBit_two_pow,decide_eq_true_eq] at h
+        have fst := congrArg (·%(n+1)) h
+        have snd := congrArg (·/(n+1)) h
+        simp [pairIndex,Nat.add_mod,Nat.mod_eq_of_lt (by omega : p.1<n+1),
+          Nat.mod_eq_of_lt (by omega : q.1<n+1)] at fst
+        simp [pairIndex,Nat.add_mul_div_left,Nat.div_eq_of_lt (by omega : p.1<n+1),
+          Nat.div_eq_of_lt (by omega : q.1<n+1)] at snd
+        exact List.mem_cons.mpr (Or.inl (Prod.ext fst.symm snd.symm))
+      · simp at h
+    · exact List.mem_cons_of_mem _ (ih h)
+
+private theorem pairMask_complete (n : Nat) (ps : List Pair) (p : Pair) (small : p.1≤n)
+    (h : p∈ps) : (pairMask n ps).testBit (pairIndex n p)=true := by
+  induction ps with
+  | nil => simp at h
+  | cons q qs ih =>
+    rw [pairMask,Nat.testBit_or,Bool.or_eq_true]
+    rcases List.mem_cons.mp h with rfl|mem
+    · exact Or.inl (by rw [if_pos small,Nat.testBit_two_pow_self])
+    · exact Or.inr (ih mem)
+
+private theorem pairMask_covers {n : Nat} {b : Board} (h : pairMask n (edges b)=pairMask n (required n)) :
+    ∀ p∈required n, p∈edges b := by
+  rintro ⟨a,d⟩ hp
+  have lt := (mem_required n a d).mp hp
+  apply pairMask_sound n _ _ (by dsimp; omega)
+  rw [h]
+  exact pairMask_complete n _ _ (by dsimp; omega) hp
+
+private theorem oddGrid_minimum_of_edges (k : Nat) (hk : 7≤k)
+    (cover : ∀ p∈required (4*k+3), p∈edges (oddGrid k)) :
+    IsMinimum (4*k+3) (target k) := by
+  refine ⟨⟨oddGrid k,⟨?_,oddGrid_connected k hk,cover⟩,oddGrid_area k hk⟩,lower_bound k⟩
+  intro r hr c hc
+  obtain ⟨i,_,rfl⟩ := List.mem_map.mp hr
+  obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+  exact (odd_label_bounds k _ _ hk).1
+
+private theorem oddGrid_checked (k : Nat) (hk : 7≤k)
+    (h : pairMask (4*k+3) (edges (oddGrid k))=pairMask (4*k+3) (required (4*k+3))) :
+    IsMinimum (4*k+3) (target k) :=
+  oddGrid_minimum_of_edges k hk (pairMask_covers h)
+
+set_option exponentiation.threshold 8192 in
+/-- The small odd parameters for this formula, checked by the Lean kernel. -/
+theorem oddGrid_initial (k : Nat) (lo : 7≤k) (hi : k≤15) (odd : k%2=1) :
+    IsMinimum (4*k+3) (target k) := by
+  apply oddGrid_checked k lo
+  have h : k=7 ∨ k=9 ∨ k=11 ∨ k=13 ∨ k=15 := by omega
+  rcases h with rfl|rfl|rfl|rfl|rfl <;> decide
+
+theorem a47_value : a 47=565 := (minimum_iff_value (by decide)).mp
+  (oddGrid_initial 11 (by decide) (by decide) (by decide))
+
+#print axioms oddGrid_area
+#print axioms oddGrid_connected
+#print axioms oddGrid_initial
+#print axioms a47_value
+
 #print axioms conjecture_iff_star_certificates
 #print axioms affine_interior_profile
 #print axioms cyclicStars_exact
