@@ -5791,7 +5791,10 @@ private theorem compact_retains (k : Nat) (hk : 3≤k) (p q : Point)
       exact moved q p px py (by simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj ⊢; omega) Q
   · exact moved p q qx qy adj P
 
-theorem compactBoard_covers (k : Nat) (hk : 3≤k) : ∀ z∈required (4*k+3), z∈edges (compactBoard k) := by
+private theorem covers_of_traded_contacts (k : Nat) {b : Board}
+    (transfer : ∀ p q : Point, p.1<2*k+2 → p.2<2*k+2 → q.1<2*k+2 → q.2<2*k+2 →
+      adjacent p q=true → edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges b) :
+    ∀ z∈required (4*k+3), z∈edges b := by
   intro z hz
   obtain ⟨p,q,a,d,ha,hd,adj,h⟩ := locate_edge (tradedBoard_covers k z hz)
   have inv (p : Point) (c : Nat) (he : entry (tradedBoard k) p=some c) :
@@ -5813,7 +5816,10 @@ theorem compactBoard_covers (k : Nat) (hk : 3≤k) : ∀ z∈required (4*k+3), z
     rw [←he,←pos,trade_entry k r.2 r.1 ry rx]
   obtain ⟨u,ux,uy,rfl,rfl⟩ := inv p a ha
   obtain ⟨v,vx,vy,rfl,rfl⟩ := inv q d hd
-  exact compact_retains k hk u v ux uy vx vy ((compact_flip_adj k u v ux uy vx vy).mp adj) h
+  exact transfer u v ux uy vx vy ((compact_flip_adj k u v ux uy vx vy).mp adj) h
+
+theorem compactBoard_covers (k : Nat) (hk : 3≤k) : ∀ z∈required (4*k+3), z∈edges (compactBoard k) :=
+  covers_of_traded_contacts k (compact_retains k hk)
 
 private theorem compact_label_bounds (k : Nat) (hk : 3≤k) (x y : Nat) :
     compactLabel k (x,y)≤4*k+3 ∧
@@ -6141,6 +6147,836 @@ theorem a47_value : a 47=565 := (minimum_iff_value (by decide)).mp
 #print axioms oddGrid_connected
 #print axioms oddGrid_initial
 #print axioms a47_value
+
+/-! To certify all large odd parameters, compare each edge of the traded board
+with an edge carrying the same two colors in the target-area grid. Only the
+end corrections and six families of boundary cells can change. The tables
+give replacement edges for their four possible directions. Coordinates are
+affine in up to two natural parameters, so each checked table entry proves
+the transfer for its entire parameter range. -/
+
+namespace GridAffine
+
+/-- An affine natural number as a function of two arbitrary natural parameters. -/
+structure Form where
+  base : Nat
+  u : Nat
+  v : Nat
+  deriving DecidableEq, BEq, Repr, Inhabited
+
+def val (a : Form) (s t : Nat) := a.base+a.u*s+a.v*t
+def lit (n : Nat) : Form := ⟨n,0,0⟩
+def plus (a b : Form) : Form := ⟨a.base+b.base,a.u+b.u,a.v+b.v⟩
+def minus (a b : Form) : Form := ⟨a.base-b.base,a.u-b.u,a.v-b.v⟩
+def times (i : Nat) (a : Form) : Form := ⟨i*a.base,i*a.u,i*a.v⟩
+def halved (a : Form) : Form := ⟨a.base/2,a.u/2,a.v/2⟩
+def below (a b : Form) : Bool := decide (a.base≤b.base ∧ a.u≤b.u ∧ a.v≤b.v)
+
+private theorem le_val {a b : Form} (h : below a b=true) (s t : Nat) : val a s t≤val b s t := by
+  obtain ⟨X,Y,Z⟩ := of_decide_eq_true h
+  have U := Nat.mul_le_mul_right s Y
+  have V := Nat.mul_le_mul_right t Z
+  dsimp [val]; omega
+
+private theorem val_lit (n s t : Nat) : val (lit n) s t=n := by simp [val,lit]
+private theorem val_plus (a b : Form) (s t : Nat) : val (plus a b) s t=val a s t+val b s t := by
+  simp only [val,plus,Nat.add_mul]; omega
+private theorem val_times (i : Nat) (a : Form) (s t : Nat) : val (times i a) s t=i*val a s t := by
+  simp [val,times,Nat.mul_add,Nat.mul_assoc]
+private theorem val_minus {a b : Form} (le : below b a=true) (s t : Nat) :
+    val (minus a b) s t=val a s t-val b s t := by
+  obtain ⟨X,Y,Z⟩ := of_decide_eq_true le
+  have U := Nat.mul_le_mul_right s Y
+  have V := Nat.mul_le_mul_right t Z
+  simp only [val,minus,Nat.sub_mul]; omega
+
+private theorem val_half {a : Form} (h : a.u%2=0 ∧ a.v%2=0) (s t : Nat) :
+    val (halved a) s t=val a s t/2 := by
+  have U : 2*(a.u/2)=a.u := by omega
+  have V : 2*(a.v/2)=a.v := by omega
+  have U' : 2*((a.u/2)*s)=a.u*s := by rw [←Nat.mul_assoc,U]
+  have V' : 2*((a.v/2)*t)=a.v*t := by rw [←Nat.mul_assoc,V]
+  dsimp [val,halved]; omega
+
+structure Ops (N B : Type) where
+  num : Nat → N
+  add : N → N → N
+  sub : N → N → N
+  scale : Nat → N → N
+  half : N → N
+  mod : N → N → N
+  eq : N → N → B
+  le : N → N → B
+  both : B → B → B
+  either : B → B → B
+  cond : B → N → N → N
+
+def natural : Ops Nat Bool :=
+  ⟨id,(·+·),(·-·),(·*·),(·/2),(·%·),(·==·),(fun a b => decide (a≤b)),(·&&·),(·||·),
+    fun b x y => if b then x else y⟩
+
+private def leForm (a b : Form) : Option Bool :=
+  if below a b then some true else if below (plus b (lit 1)) a then some false else none
+private def eqForm (a b : Form) : Option Bool :=
+  if a=b then some true
+  else if below (plus a (lit 1)) b || below (plus b (lit 1)) a then some false else none
+private def subForm (a b : Form) : Option Form :=
+  if below b a then some (minus a b) else if below a b then some (lit 0) else none
+private def halfForm (a : Form) : Option Form :=
+  if a.u%2=0 ∧ a.v%2=0 then some (halved a) else none
+private def modForm (a b : Form) : Option Form :=
+  if b=lit 2 then do
+    let _ ← halfForm a
+    return ⟨a.base%2,0,0⟩
+  else if below (plus a (lit 1)) b then some a
+  else if below b a && below (plus a (lit 1)) (times 2 b) then some (minus a b) else none
+
+private def andB : Option Bool → Option Bool → Option Bool
+  | some false,_ | _,some false => some false
+  | some true,some true => some true
+  | _,_ => none
+
+private def orB : Option Bool → Option Bool → Option Bool
+  | some true,_ | _,some true => some true
+  | some false,some false => some false
+  | _,_ => none
+
+def symbolic : Ops (Option Form) (Option Bool) :=
+  ⟨fun n => some (lit n),fun a b => do return plus (←a) (←b),
+    fun a b => do subForm (←a) (←b),fun i a => a.map (times i),
+    fun a => a.bind halfForm,fun a b => do modForm (←a) (←b),
+    fun a b => do eqForm (←a) (←b),fun a b => do leForm (←a) (←b),
+    andB,orB,fun b x y => b.bind fun f => if f then x else y⟩
+
+def NRel (s t : Nat) (x : Option Form) (n : Nat) := ∀ a, x=some a → val a s t=n
+def BRel (x : Option Bool) (b : Bool) := ∀ z, x=some z → z=b
+
+private theorem lt_of_gap {a b : Form} (h : below (plus a (lit 1)) b=true) (s t : Nat) :
+    val a s t < val b s t := by
+  have e := le_val h s t
+  rw [val_plus,val_lit] at e; omega
+
+private theorem lit_ok (s t n : Nat) : NRel s t (symbolic.num n) (natural.num n) := by
+  intro a h; cases h; exact val_lit n s t
+
+private theorem add_ok {s t x y A B} (a : NRel s t A x) (b : NRel s t B y) :
+    NRel s t (symbolic.add A B) (natural.add x y) := by
+  intro c h; cases A with
+  | none => contradiction
+  | some p =>
+    cases B with
+    | none => contradiction
+    | some q => cases h; rw [val_plus,a p rfl,b q rfl]; rfl
+
+private theorem scale_ok (n : Nat) {s t x A} (a : NRel s t A x) :
+    NRel s t (symbolic.scale n A) (natural.scale n x) := by
+  intro c h; cases A with
+  | none => contradiction
+  | some p => cases h; rw [val_times,a p rfl]; rfl
+
+private theorem sub_ok {s t x y A B} (a : NRel s t A x) (b : NRel s t B y) :
+    NRel s t (symbolic.sub A B) (natural.sub x y) := by
+  intro c h
+  cases A with | none => contradiction | some p =>
+    cases B with | none => contradiction | some q =>
+      change subForm p q=some c at h
+      change val c s t=x-y
+      rw [←a p rfl,←b q rfl]; unfold subForm at h
+      split at h
+      · cases h; exact val_minus (by assumption) s t
+      · split at h
+        · cases h; rw [val_lit]; have H := le_val (a:=p) (b:=q) (by assumption) s t; omega
+        · contradiction
+
+private theorem half_ok {s t x A} (a : NRel s t A x) :
+    NRel s t (symbolic.half A) (natural.half x) := by
+  intro c h; cases A with | none => contradiction | some p =>
+    change halfForm p=some c at h; unfold halfForm at h; split at h
+    · cases h; rw [val_half (by assumption),a p rfl]; rfl
+    · contradiction
+
+private theorem mod_ok {s t x y A B} (a : NRel s t A x) (b : NRel s t B y) :
+    NRel s t (symbolic.mod A B) (natural.mod x y) := by
+  intro c h
+  cases A with | none => contradiction | some p =>
+    cases B with | none => contradiction | some q =>
+      change modForm p q=some c at h
+      change val c s t=x%y
+      rw [←a p rfl,←b q rfl]
+      unfold modForm at h
+      split at h
+      · rename_i two
+        subst q; rw [val_lit]
+        unfold halfForm at h
+        split at h
+        · rename_i H
+          cases h
+          have U : p.u=2*(p.u/2) := by omega
+          have V : p.v=2*(p.v/2) := by omega
+          change val (lit (p.base%2)) s t=(p.base+p.u*s+p.v*t)%2
+          rw [val_lit,U,V,Nat.mul_assoc,Nat.mul_assoc]
+          omega
+        · contradiction
+      · split at h
+        · cases h; exact (Nat.mod_eq_of_lt (lt_of_gap (by assumption) s t)).symm
+        · split at h
+          · rename_i H
+            obtain ⟨L,G⟩ := Bool.and_eq_true_iff.mp H
+            have L' := le_val L s t
+            have G' := lt_of_gap G s t
+            rw [val_times] at G'
+            cases h
+            rw [val_minus L,Nat.mod_eq_sub_mod L',Nat.mod_eq_of_lt (by omega)]
+          · contradiction
+
+private theorem eq_ok {s t x y A B} (a : NRel s t A x) (b : NRel s t B y) :
+    BRel (symbolic.eq A B) (natural.eq x y) := by
+  intro c h
+  cases A with | none => contradiction | some p =>
+    cases B with | none => contradiction | some q =>
+      change eqForm p q=some c at h; change c=(x==y)
+      rw [←a p rfl,←b q rfl]; unfold eqForm at h
+      split at h
+      · subst q; cases h; simp
+      · split at h
+        · rename_i H; cases h
+          rcases Bool.or_eq_true_iff.mp H with H|H
+          · have := lt_of_gap H s t; simp; omega
+          · have := lt_of_gap H s t; simp; omega
+        · contradiction
+
+private theorem le_ok {s t x y A B} (a : NRel s t A x) (b : NRel s t B y) :
+    BRel (symbolic.le A B) (natural.le x y) := by
+  intro c h
+  cases A with | none => contradiction | some p =>
+    cases B with | none => contradiction | some q =>
+      change leForm p q=some c at h; change c=decide (x≤y)
+      rw [←a p rfl,←b q rfl]; unfold leForm at h
+      split at h
+      · cases h; simp [le_val (a:=p) (b:=q) (by assumption) s t]
+      · split at h
+        · cases h; have H := lt_of_gap (a:=q) (b:=p) (by assumption) s t; simp; omega
+        · contradiction
+
+private theorem both_ok {x y A B} (a : BRel A x) (b : BRel B y) :
+    BRel (symbolic.both A B) (natural.both x y) := by
+  cases A <;> cases B <;> cases x <;> cases y <;> simp_all [BRel,symbolic,natural,andB]
+
+private theorem either_ok {x y A B} (a : BRel A x) (b : BRel B y) :
+    BRel (symbolic.either A B) (natural.either x y) := by
+  cases A <;> cases B <;> cases x <;> cases y <;> simp_all [BRel,symbolic,natural,orB]
+
+private theorem cond_ok {s t B c A D x y} (h : BRel B c) (a : NRel s t A x) (d : NRel s t D y) :
+    NRel s t (symbolic.cond B A D) (natural.cond c x y) := by
+  cases B with
+  | none => intro p e; contradiction
+  | some f => have E := h f rfl; subst c; cases f <;> assumption
+
+section
+variable {N B : Type} (o : Ops N B)
+local infixl:65 " +ₙ " => o.add
+local infixl:65 " -ₙ " => o.sub
+local infix:50 " =ₙ " => o.eq
+local infix:50 " ≤ₙ " => o.le
+local infixr:35 " &ₙ " => o.both
+local infixr:30 " |ₙ " => o.either
+local notation "#" n => o.num n
+
+private def zig (k x : N) := o.cond ((o.mod x (#2)) =ₙ (#0)) (o.half x) (k -ₙ o.half x)
+private def halfIdx (k x : N) := k -ₙ zig o k (k -ₙ x)
+private def stripe (k x y : N) :=
+  let row := o.cond ((o.mod y (#2)) =ₙ (#0)) y (o.scale 2 k +ₙ (#2) -ₙ y)
+  let col := o.cond (x ≤ₙ k) (halfIdx o k x)
+    (k +ₙ (#1) +ₙ halfIdx o k (o.scale 2 k +ₙ (#1) -ₙ x))
+  o.mod (row +ₙ o.scale 2 col) (o.scale 4 k +ₙ (#3)) +ₙ (#1)
+private def square (k x y : N) :=
+  let v := halfIdx o k x
+  o.cond ((y =ₙ (#0)) &ₙ (x ≤ₙ k))
+    (o.cond (v =ₙ (#0)) (o.scale 4 k +ₙ (#3)) (o.scale 2 v)) (stripe o k x y)
+private def before (k x y : N) :=
+  let seam := (x =ₙ (k +ₙ (#1))) &ₙ ((o.mod y (#2)) =ₙ (#1)) &ₙ (y +ₙ (#1) ≤ₙ k)
+  let rim := (y =ₙ (o.scale 2 k +ₙ (#1))) &ₙ (k +ₙ (#2) ≤ₙ x) &ₙ (x ≤ₙ o.scale 2 k) &ₙ
+    (o.mod (x -ₙ k) (#2) =ₙ (#0))
+  let v := halfIdx o k x
+  let cut := (y =ₙ (#0)) &ₙ (x ≤ₙ k) &ₙ ((#1) ≤ₙ v) &ₙ (o.scale 2 v ≤ₙ k)
+  o.cond seam (o.scale 2 k +ₙ (#3) +ₙ y) (o.cond rim (o.scale 3 k +ₙ (#3) -ₙ x)
+    (o.cond cut (#0) (square o k x y)))
+
+private def boundary (k x y : N) :=
+  let even := fun w => o.mod w (#2) =ₙ (#0)
+  let odd := fun w => o.mod w (#2) =ₙ (#1)
+  let double := o.scale 2 k
+  let far := o.scale 4 k
+  o.cond ((x =ₙ (k -ₙ (#1))) &ₙ ((#2) ≤ₙ y) &ₙ (y ≤ₙ (k +ₙ (#1))) &ₙ even y) (far +ₙ (#4) -ₙ y) <|
+  o.cond ((x =ₙ k) &ₙ (y ≤ₙ k) &ₙ odd y) (y +ₙ (#2)) <|
+  o.cond ((x =ₙ (k +ₙ (#1))) &ₙ (y ≤ₙ k) &ₙ odd y) (far +ₙ (#3) -ₙ y) <|
+  o.cond ((y =ₙ k) &ₙ ((k +ₙ (#1)) ≤ₙ x) &ₙ (x ≤ₙ double) &ₙ even x) (far +ₙ (#4) -ₙ x) <|
+  o.cond ((x =ₙ (double +ₙ (#1))) &ₙ ((k +ₙ (#2)) ≤ₙ y) &ₙ (y ≤ₙ (double +ₙ (#1))) &ₙ even (y -ₙ k))
+    (y -ₙ k +ₙ (#1)) (before o k x y)
+
+private def ends (k x y : N) :=
+  let atP := fun a b => (x =ₙ a) &ₙ (y =ₙ b)
+  let double := o.scale 2 k
+  o.cond (atP (k +ₙ (#1)) (#1) |ₙ atP (double +ₙ (#1)) (k -ₙ (#2)) |ₙ atP (double -ₙ (#2)) (k +ₙ (#2))) (double +ₙ (#1)) <|
+  o.cond (atP (k -ₙ (#2)) (#2) |ₙ atP (k -ₙ (#1)) double |ₙ atP (k +ₙ (#2)) (double +ₙ (#1))) (#3) <|
+  o.cond (atP (k -ₙ (#1)) (#2)) (#6) <|
+  o.cond (atP (double +ₙ (#1)) (k +ₙ (#2)) |ₙ atP (k -ₙ (#3)) (double -ₙ (#1))) (o.scale 4 k +ₙ (#2)) <|
+  o.cond (atP (#0) (#2) |ₙ atP (k -ₙ (#1)) (k +ₙ (#1)) |ₙ atP (#2) (double -ₙ (#1))) (k +ₙ (#5)) <|
+  o.cond (atP (k -ₙ (#2)) (k -ₙ (#2)) |ₙ atP (k -ₙ (#3)) k) (k +ₙ (#1)) <|
+  o.cond (atP (k -ₙ (#1)) (k +ₙ (#2))) (k +ₙ (#2)) <|
+  o.cond (atP (#0) (double -ₙ (#3)) |ₙ atP (#1) (double -ₙ (#1))) (o.scale 3 k +ₙ (#3)) (boundary o k x y)
+
+private def after (k x y : N) :=
+  o.cond (y =ₙ (#0)) (o.cond (x ≤ₙ k) (o.cond (x =ₙ (k -ₙ (#1))) (o.scale 4 k +ₙ (#3)) (#0))
+    (before o k x (#0))) (ends o k x y)
+end
+
+set_option maxHeartbeats 1500000 in
+private theorem zig_ok {s t k x K X} (hk : NRel s t K k) (hx : NRel s t X x) :
+    NRel s t (zig symbolic K X) (zig natural k x) := by
+  unfold zig
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem halfIdx_ok {s t k x K X} (hk : NRel s t K k) (hx : NRel s t X x) :
+    NRel s t (halfIdx symbolic K X) (halfIdx natural k x) := by
+  unfold halfIdx
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem stripe_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (stripe symbolic K X Y) (stripe natural k x y) := by
+  unfold stripe
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply halfIdx_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem square_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (square symbolic K X Y) (square natural k x y) := by
+  unfold square
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply stripe_ok) | (with_reducible apply halfIdx_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem before_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (before symbolic K X Y) (before natural k x y) := by
+  unfold before
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply square_ok) | (with_reducible apply stripe_ok) | (with_reducible apply halfIdx_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem boundary_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (boundary symbolic K X Y) (boundary natural k x y) := by
+  unfold boundary
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply before_ok) | (with_reducible apply square_ok) | (with_reducible apply stripe_ok) | (with_reducible apply halfIdx_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem ends_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (ends symbolic K X Y) (ends natural k x y) := by
+  unfold ends
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply boundary_ok) | (with_reducible apply before_ok) | (with_reducible apply square_ok) | (with_reducible apply stripe_ok) | (with_reducible apply halfIdx_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 1500000 in
+private theorem after_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (after symbolic K X Y) (after natural k x y) := by
+  unfold after
+  repeat' first | assumption | (with_reducible apply lit_ok) | (with_reducible apply ends_ok) | (with_reducible apply boundary_ok) | (with_reducible apply before_ok) | (with_reducible apply square_ok) | (with_reducible apply stripe_ok) | (with_reducible apply halfIdx_ok) | (with_reducible apply zig_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+private theorem before_nat (k x y : Nat) : before natural k x y=tradeLabel k y x := by
+  simp only [before,square,stripe,halfIdx,zig,natural,tradeLabel,squareLabel,stripeLabel,
+    stripeRowOffset,stripeColumnIndex,stripeHalf,stripeZigzag,seamSlot,rimSlot,Bool.and_eq_true,
+    beq_iff_eq,decide_eq_true_eq,id_eq,Nat.add_one_le_iff]
+
+private theorem getD_branch {α : Type} (P : Prop) [Decidable P] (x y : Option α) (z : α) :
+    (if P then x else y).getD z=if P then x.getD z else y.getD z := by split <;> rfl
+
+private theorem after_nat (k x y : Nat) : after natural k x y=oddGridLabel k x y := by
+  simp only [after,ends,boundary,before_nat]
+  simp only [natural,oddGridLabel,oddEndChange,oddBoundaryLabel,before_nat,
+    Prod.mk.injEq,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,decide_eq_true_eq,id_eq]
+  simp only [getD_branch,Option.getD_some,Option.getD_none]
+
+structure Site where
+  x : Form
+  y : Form
+  deriving DecidableEq, Inhabited
+
+private def point (p : Site) (s t : Nat) : Point := (val p.x s t,val p.y s t)
+private def wellInside (w : Form) (p : Site) : Bool :=
+  below (plus p.x (lit 1)) w && below (plus p.y (lit 1)) w
+private def oldAt (k : Form) (p : Site) := before symbolic (some k) (some p.x) (some p.y)
+private def newAt (k : Form) (p : Site) := after symbolic (some k) (some p.x) (some p.y)
+
+inductive Dir where | east | west | south | north
+  deriving DecidableEq, Inhabited
+
+private def next (p : Site) : Dir → Site
+  | .east => ⟨plus p.x (lit 1),p.y⟩
+  | .west => ⟨minus p.x (lit 1),p.y⟩
+  | .south => ⟨p.x,plus p.y (lit 1)⟩
+  | .north => ⟨p.x,minus p.y (lit 1)⟩
+
+private def legal (w : Form) (p : Site) : Dir → Bool
+  | .east => below (plus p.x (lit 2)) w
+  | .west => below (lit 1) p.x
+  | .south => below (plus p.y (lit 2)) w
+  | .north => below (lit 1) p.y
+
+private def impossible (w : Form) (p : Site) : Dir → Bool
+  | .east => below w (plus p.x (lit 1))
+  | .west => below p.x (lit 0)
+  | .south => below w (plus p.y (lit 1))
+  | .north => below p.y (lit 0)
+
+private def directed (p q : Point) : Dir → Prop
+  | .east => q.1=p.1+1 ∧ q.2=p.2
+  | .west => q.1+1=p.1 ∧ q.2=p.2
+  | .south => q.1=p.1 ∧ q.2=p.2+1
+  | .north => q.1=p.1 ∧ q.2+1=p.2
+
+private theorem impossible_sound {w p d} (h : impossible w p d=true) (s t : Nat) (q : Point)
+    (qx : q.1<val w s t) (qy : q.2<val w s t) (step : directed (point p s t) q d) : False := by
+  cases d <;> have H := le_val h s t <;>
+    simp only [point,directed,val_plus,val_lit] at step H <;> omega
+
+private theorem next_directed {w p d} (h : legal w p d=true) (s t : Nat) :
+    directed (point p s t) (point (next p d) s t) d := by
+  cases d <;> simp only [legal] at h <;> simp only [next,point,directed,val_plus,val_lit]
+  · simp
+  · rw [val_minus h,val_lit]; have H := le_val h s t; rw [val_lit] at H; simp only [and_true,true_and]; omega
+  · simp
+  · rw [val_minus h,val_lit]; have H := le_val h s t; rw [val_lit] at H; simp only [and_true,true_and]; omega
+
+private theorem next_eq {w p d} (h : legal w p d=true) (s t : Nat) (q : Point)
+    (step : directed (point p s t) q d) : q=point (next p d) s t := by
+  have H := next_directed h s t
+  cases d <;> simp only [directed] at H step <;> apply Prod.ext <;> omega
+
+private theorem dir_adj {p q d} (h : directed p q d) : adjacent p q=true := by
+  cases d <;> simp only [directed] at h <;>
+    simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] <;> omega
+
+private theorem inside_sound {w p} (h : wellInside w p=true) (s t : Nat) :
+    (point p s t).1<val w s t ∧ (point p s t).2<val w s t := by
+  obtain ⟨X,Y⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨lt_of_gap X s t,lt_of_gap Y s t⟩
+
+private theorem represented (a : Form) (s t : Nat) : NRel s t (some a) (val a s t) :=
+  fun _ e => by cases e; rfl
+
+private theorem old_ok (k : Form) (p : Site) (s t : Nat) :
+    NRel s t (oldAt k p) (tradeLabel (val k s t) (val p.y s t) (val p.x s t)) := by
+  rw [←before_nat]; exact before_ok (represented _ _ _) (represented _ _ _) (represented _ _ _)
+
+private theorem new_ok (k : Form) (p : Site) (s t : Nat) :
+    NRel s t (newAt k p) (oddGridLabel (val k s t) (val p.x s t) (val p.y s t)) := by
+  rw [←after_nat]; exact after_ok (represented _ _ _) (represented _ _ _) (represented _ _ _)
+
+private def agree : Option Form → Option Form → Bool
+  | some a,some b => decide (a=b)
+  | _,_ => false
+
+private theorem agree_sound {s t A B a b} (h : agree A B=true) (x : NRel s t A a) (y : NRel s t B b) : a=b := by
+  cases A with | none => contradiction | some z =>
+    cases B with | none => contradiction | some v =>
+      have e : z=v := of_decide_eq_true h
+      exact (x z rfl).symm.trans (e ▸ y v rfl)
+
+inductive Copy where
+  | outside
+  | empty
+  | link (p : Site) (direction : Dir)
+
+private def width (k : Form) := plus (times 2 k) (lit 2)
+private theorem width_val (k : Form) (s t : Nat) : val (width k) s t=2*val k s t+2 := by
+  simp [width,val_plus,val_times,val_lit]
+
+private def check (k : Form) (p : Site) (d : Dir) : Copy → Bool
+  | .outside => impossible (width k) p d
+  | .empty => legal (width k) p d &&
+      (agree (oldAt k p) (some (lit 0)) || agree (oldAt k (next p d)) (some (lit 0)))
+  | .link r e =>
+    legal (width k) p d && legal (width k) r e && wellInside (width k) r &&
+    wellInside (width k) (next r e) && agree (oldAt k p) (newAt k r) &&
+    agree (oldAt k (next p d)) (newAt k (next r e))
+
+structure Fan where
+  center : Site
+  east : Copy
+  west : Copy
+  south : Copy
+  north : Copy
+
+private def checkedFan (k : Form) (f : Fan) :=
+  check k f.center .east f.east && check k f.center .west f.west &&
+  check k f.center .south f.south && check k f.center .north f.north
+
+private theorem link_grid (k : Nat) (p q : Point) (px : p.1<2*k+2) (py : p.2<2*k+2)
+    (qx : q.1<2*k+2) (qy : q.2<2*k+2) (step : adjacent p q=true) :
+    edge (oddGridLabel k p.1 p.2) (oddGridLabel k q.1 q.2) ⊆ edges (oddGrid k) := by
+  have atSite (r : Point) (rx : r.1<2*k+2) (ry : r.2<2*k+2) :
+      entry (oddGrid k) (stripePoint k r.2 r.1)=some (oddGridLabel k r.1 r.2) := by
+    rcases r with ⟨x,y⟩
+    simp [entry,oddGrid,oddGridRow,stripePoint,List.getElem?_map,
+      List.getElem?_range (by omega : 2*k+1-y<2*k+2),List.getElem?_range (by omega : 2*k+1-x<2*k+2),
+      show 2*k+1-(2*k+1-y)=y by omega,show 2*k+1-(2*k+1-x)=x by omega]
+  exact contact_of_adjacent_entries (atSite p px py) (atSite q qx qy)
+    ((compact_flip_adj k p q px py qx qy).mpr step)
+
+private def Replays (k : Nat) (p : Point) := ∀ q : Point, q.1<2*k+2 → q.2<2*k+2 →
+  adjacent p q=true → edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges (oddGrid k)
+
+private theorem check_sound {k p d c} (pass : check k p d c=true) (s t : Nat) (q : Point)
+    (qx : q.1<val (width k) s t) (qy : q.2<val (width k) s t)
+    (adj : directed (point p s t) q d) :
+    edge (tradeLabel (val k s t) (val p.y s t) (val p.x s t))
+      (tradeLabel (val k s t) q.2 q.1) ⊆ edges (oddGrid (val k s t)) := by
+  cases c with
+  | outside => exact False.elim (impossible_sound pass s t q qx qy adj)
+  | empty =>
+    obtain ⟨allowed,zero⟩ := Bool.and_eq_true_iff.mp pass
+    have Q := next_eq allowed s t q adj
+    subst q
+    have Z : NRel s t (some (lit 0)) 0 := lit_ok s t 0
+    rcases Bool.or_eq_true_iff.mp zero with A|B
+    · rw [agree_sound A (old_ok k p s t) Z]; simp [edge]
+    · have G := agree_sound B (old_ok k (next p d) s t) Z
+      change tradeLabel (val k s t) (point (next p d) s t).2 (point (next p d) s t).1=0 at G
+      rw [G]; simp [edge]
+  | link r e =>
+    simp only [check,Bool.and_eq_true] at pass
+    obtain ⟨⟨⟨⟨⟨legalP,legalR⟩,inR⟩,inT⟩,A⟩,B⟩ := pass
+    have Q := next_eq legalP s t q adj
+    subst q
+    have P := agree_sound A (old_ok k p s t) (new_ok k r s t)
+    have S := agree_sound B (old_ok k (next p d) s t) (new_ok k (next r e) s t)
+    have R := inside_sound inR s t
+    have T := inside_sound inT s t
+    rw [width_val] at R T
+    change edge (tradeLabel _ _ _) (tradeLabel _ (val (next p d).y s t) (val (next p d).x s t)) ⊆ _
+    rw [P,S]
+    exact link_grid _ (point r s t) (point (next r e) s t) R.1 R.2 T.1 T.2
+      (dir_adj (next_directed legalR s t))
+
+private theorem fan_sound {k f} (pass : checkedFan k f=true) (s t : Nat) :
+    Replays (val k s t) (point f.center s t) := by
+  simp only [checkedFan,Bool.and_eq_true] at pass
+  obtain ⟨⟨⟨E,W⟩,S⟩,N⟩ := pass
+  intro q X Y step
+  rw [←width_val] at X Y
+  simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at step
+  rcases step with ⟨x,h|h⟩|⟨y,h|h⟩
+  · exact check_sound S s t q X Y ⟨x.symm,h.symm⟩
+  · exact check_sound N s t q X Y ⟨x.symm,h⟩
+  · exact check_sound E s t q X Y ⟨h.symm,y.symm⟩
+  · exact check_sound W s t q X Y ⟨h,y.symm⟩
+
+private theorem fans_sound {k : Form} {fs : List Fan} (good : fs.all (checkedFan k)=true)
+    (s t : Nat) {p : Point} (mem : p∈fs.map (fun f => point f.center s t)) :
+    Replays (val k s t) p := by
+  obtain ⟨f,hf,rfl⟩ := List.mem_map.mp mem
+  exact fan_sound (List.all_eq_true.mp good f hf) s t
+
+private def fanE : List Fan := [
+  ⟨⟨⟨18,2,0⟩,⟨1,0,0⟩⟩,(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨15,2,0⟩,⟨2,0,0⟩⟩,(.link ⟨⟨18,2,0⟩,⟨1,0,0⟩⟩ .west),(.link ⟨⟨35,4,0⟩,⟨15,2,0⟩⟩ .west),(.link ⟨⟨32,4,0⟩,⟨19,2,0⟩⟩ .west),(.link ⟨⟨32,4,0⟩,⟨19,2,0⟩⟩ .east)⟩,
+  ⟨⟨⟨16,2,0⟩,⟨2,0,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨1,0,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨1,0,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨33,4,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨1,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨15,2,0⟩⟩,.outside,(.link ⟨⟨15,2,0⟩,⟨2,0,0⟩⟩ .west),(.link ⟨⟨16,2,0⟩,⟨34,4,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨34,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨32,4,0⟩,⟨19,2,0⟩⟩,(.link ⟨⟨15,2,0⟩,⟨2,0,0⟩⟩ .north),(.link ⟨⟨15,2,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨15,2,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨34,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨19,2,0⟩⟩,.outside,(.link ⟨⟨35,4,0⟩,⟨19,2,0⟩⟩ .west),(.link ⟨⟨35,4,0⟩,⟨19,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨19,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨14,2,0⟩,⟨33,4,0⟩⟩,(.link ⟨⟨16,2,0⟩,⟨2,0,0⟩⟩ .north),(.link ⟨⟨16,2,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨16,2,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨32,4,0⟩,⟨20,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨16,2,0⟩,⟨34,4,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨15,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨15,2,0⟩⟩ .north),(.link ⟨⟨18,2,0⟩,⟨1,0,0⟩⟩ .south),(.link ⟨⟨32,4,0⟩,⟨19,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,2,0⟩,⟨35,4,0⟩⟩,(.link ⟨⟨14,2,0⟩,⟨32,4,0⟩⟩ .south),(.link ⟨⟨18,2,0⟩,⟨1,0,0⟩⟩ .east),.outside,(.link ⟨⟨18,2,0⟩,⟨1,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨0,0,0⟩,⟨2,0,0⟩⟩,(.link ⟨⟨16,2,0⟩,⟨19,2,0⟩⟩ .south),.outside,(.link ⟨⟨16,2,0⟩,⟨19,2,0⟩⟩ .west),(.link ⟨⟨16,2,0⟩,⟨19,2,0⟩⟩ .east)⟩,
+  ⟨⟨⟨15,2,0⟩,⟨15,2,0⟩⟩,(.link ⟨⟨1,0,0⟩,⟨33,4,0⟩⟩ .east),(.link ⟨⟨0,0,0⟩,⟨31,4,0⟩⟩ .east),(.link ⟨⟨0,0,0⟩,⟨31,4,0⟩⟩ .south),(.link ⟨⟨0,0,0⟩,⟨31,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨14,2,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨0,0,0⟩,⟨2,0,0⟩⟩ .north),(.link ⟨⟨0,0,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨0,0,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨18,2,0⟩⟩ .south)⟩,
+  ⟨⟨⟨16,2,0⟩,⟨18,2,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .north),(.link ⟨⟨14,2,0⟩,⟨16,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨16,2,0⟩,⟨19,2,0⟩⟩,(.link ⟨⟨14,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨14,2,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨14,2,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨14,2,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨0,0,0⟩,⟨31,4,0⟩⟩,(.link ⟨⟨2,0,0⟩,⟨33,4,0⟩⟩ .east),.outside,(.link ⟨⟨2,0,0⟩,⟨33,4,0⟩⟩ .south),(.link ⟨⟨2,0,0⟩,⟨33,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨1,0,0⟩,⟨33,4,0⟩⟩,(.link ⟨⟨16,2,0⟩,⟨15,2,0⟩⟩ .west),(.link ⟨⟨16,2,0⟩,⟨18,2,0⟩⟩ .north),(.link ⟨⟨16,2,0⟩,⟨18,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨18,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨2,0,0⟩,⟨33,4,0⟩⟩,(.link ⟨⟨15,2,0⟩,⟨15,2,0⟩⟩ .west),(.link ⟨⟨15,2,0⟩,⟨15,2,0⟩⟩ .east),(.link ⟨⟨15,2,0⟩,⟨15,2,0⟩⟩ .south),(.link ⟨⟨15,2,0⟩,⟨15,2,0⟩⟩ .north)⟩]
+
+private def fanL0 : List Fan := [
+  ⟨⟨⟨17,2,0⟩,⟨0,0,0⟩⟩,(.link ⟨⟨18,2,0⟩,⟨34,4,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨34,4,0⟩⟩ .east),(.link ⟨⟨13,2,0⟩,⟨33,4,0⟩⟩ .east),.outside⟩,
+  ⟨⟨⟨16,2,0⟩,⟨2,0,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨1,0,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨1,0,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨33,4,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨1,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,2,0⟩,⟨1,0,0⟩⟩,(.link ⟨⟨33,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨14,2,0⟩,⟨33,4,0⟩⟩ .east),(.link ⟨⟨14,2,0⟩,⟨33,4,0⟩⟩ .south),(.link ⟨⟨14,2,0⟩,⟨33,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨1,0,0⟩⟩,(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨34,4,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨34,4,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨19,2,0⟩,⟨35,4,0⟩⟩ .west),(.link ⟨⟨19,2,0⟩,⟨35,4,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨34,4,0⟩⟩ .south),(.link ⟨⟨19,2,0⟩,⟨35,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨19,2,0⟩⟩,.outside,(.link ⟨⟨35,4,0⟩,⟨19,2,0⟩⟩ .west),(.link ⟨⟨35,4,0⟩,⟨19,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨19,2,0⟩⟩ .north)⟩]
+
+private def fanH0 : List Fan := [
+  ⟨⟨⟨1,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨18,2,0⟩,⟨18,2,0⟩⟩ .north),.outside⟩,
+  ⟨⟨⟨16,2,0⟩,⟨18,2,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .north),(.link ⟨⟨14,2,0⟩,⟨16,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,2,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨18,2,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨1,0,0⟩,⟨33,4,0⟩⟩ .west),(.link ⟨⟨1,0,0⟩,⟨33,4,0⟩⟩ .south),(.link ⟨⟨1,0,0⟩,⟨33,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨35,4,0⟩⟩ .west),(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨14,2,0⟩,⟨16,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨35,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨35,4,0⟩⟩ .west),(.link ⟨⟨17,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨14,2,0⟩,⟨16,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨35,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨35,4,0⟩⟩,.outside,(.link ⟨⟨18,2,0⟩,⟨17,2,0⟩⟩ .east),.outside,(.link ⟨⟨18,2,0⟩,⟨17,2,0⟩⟩ .north)⟩]
+
+private def fanL1 : List Fan := [
+  ⟨⟨⟨15,2,0⟩,⟨0,0,0⟩⟩,(.link ⟨⟨20,2,0⟩,⟨34,4,0⟩⟩ .west),.empty,(.link ⟨⟨16,2,0⟩,⟨5,0,0⟩⟩ .north),.outside⟩,
+  ⟨⟨⟨16,2,0⟩,⟨4,0,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨3,0,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨3,0,0⟩⟩ .north),(.link ⟨⟨18,2,0⟩,⟨31,4,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨3,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,2,0⟩,⟨3,0,0⟩⟩,(.link ⟨⟨31,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨4,0,0⟩⟩ .north),(.link ⟨⟨16,2,0⟩,⟨4,0,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨4,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨3,0,0⟩⟩,(.link ⟨⟨32,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨32,4,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨32,4,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨32,4,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨32,4,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨21,2,0⟩⟩ .west),(.link ⟨⟨17,2,0⟩,⟨3,0,0⟩⟩ .east),(.link ⟨⟨35,4,0⟩,⟨21,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨21,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨21,2,0⟩⟩,.outside,(.link ⟨⟨18,2,0⟩,⟨3,0,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨3,0,0⟩⟩ .south),(.link ⟨⟨18,2,0⟩,⟨3,0,0⟩⟩ .north)⟩]
+
+private def fanH1 : List Fan := [
+  ⟨⟨⟨3,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨16,2,0⟩,⟨17,2,0⟩⟩ .north),.outside⟩,
+  ⟨⟨⟨16,2,0⟩,⟨16,2,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨15,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨15,2,0⟩⟩ .north),(.link ⟨⟨18,2,0⟩,⟨19,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨15,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,2,0⟩,⟨15,2,0⟩⟩,(.link ⟨⟨19,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨16,2,0⟩⟩ .north),(.link ⟨⟨16,2,0⟩,⟨16,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨16,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨15,2,0⟩⟩,(.link ⟨⟨20,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨20,2,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨20,2,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨20,2,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨20,2,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨33,4,0⟩⟩ .west),(.link ⟨⟨17,2,0⟩,⟨15,2,0⟩⟩ .east),(.link ⟨⟨35,4,0⟩,⟨33,4,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨33,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨33,4,0⟩⟩,.outside,(.link ⟨⟨18,2,0⟩,⟨15,2,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨15,2,0⟩⟩ .south),(.link ⟨⟨18,2,0⟩,⟨15,2,0⟩⟩ .north)⟩]
+
+private def fanL2 : List Fan := [
+  ⟨⟨⟨13,2,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨16,2,0⟩,⟨7,0,0⟩⟩ .north),.outside⟩,
+  ⟨⟨⟨16,2,0⟩,⟨6,0,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨5,0,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨5,0,0⟩⟩ .north),(.link ⟨⟨18,2,0⟩,⟨29,4,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨5,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,2,0⟩,⟨5,0,0⟩⟩,(.link ⟨⟨29,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨6,0,0⟩⟩ .north),(.link ⟨⟨16,2,0⟩,⟨6,0,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨6,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨5,0,0⟩⟩,(.link ⟨⟨30,4,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨30,4,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨30,4,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨30,4,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨30,4,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨23,2,0⟩⟩ .west),(.link ⟨⟨17,2,0⟩,⟨5,0,0⟩⟩ .east),(.link ⟨⟨35,4,0⟩,⟨23,2,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨23,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨23,2,0⟩⟩,.outside,(.link ⟨⟨18,2,0⟩,⟨5,0,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨5,0,0⟩⟩ .south),(.link ⟨⟨18,2,0⟩,⟨5,0,0⟩⟩ .north)⟩]
+
+private def fanH2 : List Fan := [
+  ⟨⟨⟨5,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨16,2,0⟩,⟨15,2,0⟩⟩ .north),.outside⟩,
+  ⟨⟨⟨16,2,0⟩,⟨14,2,0⟩⟩,(.link ⟨⟨17,2,0⟩,⟨13,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨13,2,0⟩⟩ .north),(.link ⟨⟨18,2,0⟩,⟨21,2,0⟩⟩ .south),(.link ⟨⟨17,2,0⟩,⟨13,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,2,0⟩,⟨13,2,0⟩⟩,(.link ⟨⟨21,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨14,2,0⟩⟩ .north),(.link ⟨⟨16,2,0⟩,⟨14,2,0⟩⟩ .east),(.link ⟨⟨16,2,0⟩,⟨14,2,0⟩⟩ .west)⟩,
+  ⟨⟨⟨18,2,0⟩,⟨13,2,0⟩⟩,(.link ⟨⟨22,2,0⟩,⟨17,2,0⟩⟩ .east),(.link ⟨⟨22,2,0⟩,⟨17,2,0⟩⟩ .west),(.link ⟨⟨22,2,0⟩,⟨17,2,0⟩⟩ .south),(.link ⟨⟨22,2,0⟩,⟨17,2,0⟩⟩ .north)⟩,
+  ⟨⟨⟨22,2,0⟩,⟨17,2,0⟩⟩,(.link ⟨⟨35,4,0⟩,⟨31,4,0⟩⟩ .west),(.link ⟨⟨17,2,0⟩,⟨13,2,0⟩⟩ .east),(.link ⟨⟨35,4,0⟩,⟨31,4,0⟩⟩ .south),(.link ⟨⟨35,4,0⟩,⟨31,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,4,0⟩,⟨31,4,0⟩⟩,.outside,(.link ⟨⟨18,2,0⟩,⟨13,2,0⟩⟩ .east),(.link ⟨⟨18,2,0⟩,⟨13,2,0⟩⟩ .south),(.link ⟨⟨18,2,0⟩,⟨13,2,0⟩⟩ .north)⟩]
+
+private def fanI : List Fan := [
+  ⟨⟨⟨7,2,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨12,2,2⟩,⟨9,0,2⟩⟩ .north),.outside⟩,
+  ⟨⟨⟨12,2,2⟩,⟨8,0,2⟩⟩,(.link ⟨⟨13,2,2⟩,⟨7,0,2⟩⟩ .south),(.link ⟨⟨13,2,2⟩,⟨7,0,2⟩⟩ .north),(.link ⟨⟨14,2,2⟩,⟨19,4,2⟩⟩ .south),(.link ⟨⟨13,2,2⟩,⟨7,0,2⟩⟩ .west)⟩,
+  ⟨⟨⟨13,2,2⟩,⟨7,0,2⟩⟩,(.link ⟨⟨19,4,2⟩,⟨13,2,2⟩⟩ .east),(.link ⟨⟨12,2,2⟩,⟨8,0,2⟩⟩ .north),(.link ⟨⟨12,2,2⟩,⟨8,0,2⟩⟩ .east),(.link ⟨⟨12,2,2⟩,⟨8,0,2⟩⟩ .west)⟩,
+  ⟨⟨⟨14,2,2⟩,⟨7,0,2⟩⟩,(.link ⟨⟨20,4,2⟩,⟨13,2,2⟩⟩ .east),(.link ⟨⟨20,4,2⟩,⟨13,2,2⟩⟩ .west),(.link ⟨⟨20,4,2⟩,⟨13,2,2⟩⟩ .south),(.link ⟨⟨20,4,2⟩,⟨13,2,2⟩⟩ .north)⟩,
+  ⟨⟨⟨20,4,2⟩,⟨13,2,2⟩⟩,(.link ⟨⟨27,4,4⟩,⟨21,2,4⟩⟩ .west),(.link ⟨⟨13,2,2⟩,⟨7,0,2⟩⟩ .east),(.link ⟨⟨27,4,4⟩,⟨21,2,4⟩⟩ .south),(.link ⟨⟨27,4,4⟩,⟨21,2,4⟩⟩ .north)⟩,
+  ⟨⟨⟨27,4,4⟩,⟨21,2,4⟩⟩,.outside,(.link ⟨⟨14,2,2⟩,⟨7,0,2⟩⟩ .east),(.link ⟨⟨14,2,2⟩,⟨7,0,2⟩⟩ .south),(.link ⟨⟨14,2,2⟩,⟨7,0,2⟩⟩ .north)⟩]
+
+private theorem certE : fanE.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certL0 : fanL0.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certH0 : fanH0.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certL1 : fanL1.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certH1 : fanH1.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certL2 : fanL2.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certH2 : fanH2.all (checkedFan ⟨17,2,0⟩)=true := by decide
+private theorem certI : fanI.all (checkedFan ⟨13,2,2⟩)=true := by decide
+
+private def endCenters (k : Nat) : List Point :=
+  [(k+1,1),(k-2,2),(k-1,2),(2*k+1,k-2),(2*k-2,k+2),(2*k+1,k+2),
+   (k-3,2*k-1),(k-1,2*k),(k+2,2*k+1),(0,2),(k-2,k-2),(k-3,k),
+   (k-1,k+1),(k-1,k+2),(0,2*k-3),(1,2*k-1),(2,2*k-1)]
+
+private def waveCenters (k j : Nat) : List Point :=
+  [(k-2*j,0),(k-1,2*j+2),(k,2*j+1),(k+1,2*j+1),(2*k-2*j,k),(2*k+1,k+2*j+2)]
+
+private theorem replayE (s : Nat) {p : Point} (mem : p ∈ endCenters (17+2*s)) :
+    Replays (17+2*s) p := by
+  have centers : fanE.map (fun f => point f.center s 0) = endCenters (17+2*s) := by
+    simp only [fanE,point,val,endCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certE s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayL0 (s : Nat) {p : Point} (mem : p ∈ waveCenters (17+2*s) (0)) :
+    Replays (17+2*s) p := by
+  have centers : fanL0.map (fun f => point f.center s 0) = waveCenters (17+2*s) (0) := by
+    simp only [fanL0,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certL0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayH0 (s : Nat) {p : Point} (mem : p ∈ waveCenters (17+2*s) (8+s-0)) :
+    Replays (17+2*s) p := by
+  have centers : fanH0.map (fun f => point f.center s 0) = waveCenters (17+2*s) (8+s-0) := by
+    simp only [fanH0,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certH0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayL1 (s : Nat) {p : Point} (mem : p ∈ waveCenters (17+2*s) (1)) :
+    Replays (17+2*s) p := by
+  have centers : fanL1.map (fun f => point f.center s 0) = waveCenters (17+2*s) (1) := by
+    simp only [fanL1,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certL1 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayH1 (s : Nat) {p : Point} (mem : p ∈ waveCenters (17+2*s) (8+s-1)) :
+    Replays (17+2*s) p := by
+  have centers : fanH1.map (fun f => point f.center s 0) = waveCenters (17+2*s) (8+s-1) := by
+    simp only [fanH1,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certH1 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayL2 (s : Nat) {p : Point} (mem : p ∈ waveCenters (17+2*s) (2)) :
+    Replays (17+2*s) p := by
+  have centers : fanL2.map (fun f => point f.center s 0) = waveCenters (17+2*s) (2) := by
+    simp only [fanL2,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certL2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayH2 (s : Nat) {p : Point} (mem : p ∈ waveCenters (17+2*s) (8+s-2)) :
+    Replays (17+2*s) p := by
+  have centers : fanH2.map (fun f => point f.center s 0) = waveCenters (17+2*s) (8+s-2) := by
+    simp only [fanH2,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certH2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replayI (s t : Nat) {p : Point} (mem : p ∈ waveCenters (13+2*s+2*t) (3+t)) :
+    Replays (13+2*s+2*t) p := by
+  have centers : fanI.map (fun f => point f.center s t) = waveCenters (13+2*s+2*t) (3+t) := by
+    simp only [fanI,point,val,waveCenters,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega
+  rw [←centers] at mem
+  have R := fans_sound certI s t mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem replays_wave {k j : Nat} (hk : 17≤k) (odd : k%2=1) (hj : 2*j<k)
+    {p : Point} (mem : p∈waveCenters k j) : Replays k p := by
+  let s := (k-17)/2
+  have K : k=17+2*s := by dsimp [s]; omega
+  by_cases L : j<3
+  · rw [K] at mem ⊢
+    have casesJ : j=0 ∨ j=1 ∨ j=2 := by omega
+    rcases casesJ with rfl|rfl|rfl
+    · exact replayL0 s mem
+    · exact replayL1 s mem
+    · exact replayL2 s mem
+  by_cases H : k<2*j+7
+  · have casesJ : j=8+s ∨ j=8+s-1 ∨ j=8+s-2 := by omega
+    rw [K] at mem ⊢
+    rcases casesJ with rfl|rfl|rfl
+    · exact replayH0 s mem
+    · exact replayH1 s mem
+    · exact replayH2 s mem
+  let a := (k-2*j-7)/2
+  let b := j-3
+  have A : k=13+2*a+2*b := by dsimp [a,b]; omega
+  have B : j=3+b := by dsimp [b]; omega
+  exact A ▸ replayI a b (by simpa only [←A,←B] using mem)
+
+private theorem replays_end {k : Nat} (hk : 17≤k) (odd : k%2=1)
+    {p : Point} (mem : p∈endCenters k) : Replays k p := by
+  let s := (k-17)/2
+  have K : k=17+2*s := by dsimp [s]; omega
+  rw [K] at mem ⊢
+  exact replayE s mem
+
+private theorem endChange_none {k : Nat} {p : Point} (h : p∉endCenters k) :
+    oddEndChange k p=none := by
+  simp only [endCenters,List.mem_cons,List.not_mem_nil,or_false,not_or] at h
+  rcases h with ⟨h0,h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15,h16⟩
+  simp [oddEndChange, *]
+
+private theorem top_equal {k x : Nat} (le : x≤k) (par : (k-x)%2=1) :
+    (if x=k-1 then 4*k+3 else 0)=tradeLabel k 0 x := by
+  have half : stripeHalf k x=(k-x)/2 := by
+    simp only [stripeHalf,stripeZigzag,if_neg (by omega : ¬ (k-x)%2=0)]
+    omega
+  have small : 2*((k-x)/2)≤k := by omega
+  by_cases eq : x=k-1
+  · have Z : (k-x)/2=0 := by omega
+    rw [if_pos eq]
+    simp [tradeLabel,seamSlot,rimSlot,squareLabel,le,half,Z]
+  · have pos : 0<(k-x)/2 := by omega
+    simp [tradeLabel,seamSlot,rimSlot,le,half,small,pos,eq]
+
+private theorem changed {k x y : Nat} (hk : 17≤k) (odd : k%2=1)
+    (diff : oddGridLabel k x y≠tradeLabel k y x) :
+    (x,y)∈endCenters k ∨ ∃ j, 2*j<k ∧ (x,y)∈waveCenters k j := by
+  by_cases E : (x,y)∈endCenters k
+  · exact Or.inl E
+  right
+  have N := endChange_none E
+  by_cases Y : y=0
+  · subst y
+    simp only [oddGridLabel,ite_true,eq_self] at diff
+    by_cases X : x≤k
+    · rw [if_pos X] at diff
+      have par : (k-x)%2=0 := by
+        apply Classical.byContradiction; intro h
+        exact diff (top_equal X (by omega))
+      refine ⟨(k-x)/2, by omega, List.mem_cons.mpr (Or.inl ?_)⟩
+      apply Prod.ext <;> dsimp <;> omega
+    · simp [X] at diff
+  simp only [oddGridLabel,if_neg Y,N,Option.getD_none,oddBoundaryLabel] at diff
+  split at diff
+  · refine ⟨(y-2)/2, by omega, ?_⟩
+    simp only [waveCenters,List.mem_cons,Prod.mk.injEq]
+    right; left; constructor <;> omega
+  split at diff
+  · refine ⟨(y-1)/2, by omega, ?_⟩
+    simp only [waveCenters,List.mem_cons,Prod.mk.injEq]
+    right; right; left; constructor <;> omega
+  split at diff
+  · refine ⟨(y-1)/2, by omega, ?_⟩
+    simp only [waveCenters,List.mem_cons,Prod.mk.injEq]
+    right; right; right; left; constructor <;> omega
+  split at diff
+  · refine ⟨(2*k-x)/2, by omega, ?_⟩
+    simp only [waveCenters,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; left; constructor <;> omega
+  split at diff
+  · refine ⟨(y-k-2)/2, by omega, ?_⟩
+    simp only [waveCenters,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; left; constructor <;> omega
+  exact False.elim (diff rfl)
+
+private theorem changed_replays {k : Nat} (hk : 17≤k) (odd : k%2=1) (p : Point)
+    (diff : oddGridLabel k p.1 p.2≠tradeLabel k p.2 p.1) : Replays k p := by
+  rcases p with ⟨x,y⟩
+  rcases changed hk odd diff with E|⟨j,hj,M⟩
+  · exact replays_end hk odd E
+  · exact replays_wave hk odd hj M
+
+private theorem retains (k : Nat) (hk : 17≤k) (odd : k%2=1) (p q : Point)
+    (px : p.1<2*k+2) (py : p.2<2*k+2) (qx : q.1<2*k+2) (qy : q.2<2*k+2)
+    (adj : adjacent p q=true) :
+    edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges (oddGrid k) := by
+  by_cases P : oddGridLabel k p.1 p.2=tradeLabel k p.2 p.1
+  · by_cases Q : oddGridLabel k q.1 q.2=tradeLabel k q.2 q.1
+    · rw [←P,←Q]
+      exact link_grid k p q px py qx qy adj
+    · rw [edge_comm]
+      apply changed_replays hk odd q Q p px py
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj ⊢
+      omega
+  · exact changed_replays hk odd p P q qx qy adj
+
+end GridAffine
+
+theorem oddGrid_covers (k : Nat) (hk : 17≤k) (odd : k%2=1) :
+    ∀ z∈required (4*k+3), z∈edges (oddGrid k) :=
+  covers_of_traded_contacts k (GridAffine.retains k hk odd)
+
+/-- Every odd parameter attains the area lower bound. -/
+theorem odd_minimum (k : Nat) (odd : k%2=1) : IsMinimum (4*k+3) (target k) := by
+  by_cases small : k≤9
+  · exact verified_range k small
+  by_cases middle : k≤15
+  · exact oddGrid_initial k (by omega) middle odd
+  exact oddGrid_minimum_of_edges k (by omega) (oddGrid_covers k (by omega) odd)
+
+/-- The exact minimum for all color counts congruent to seven modulo eight. -/
+theorem odd_value (k : Nat) (odd : k%2=1) : a (4*k+3)=target k :=
+  (minimum_iff_value (by omega)).mp (odd_minimum k odd)
+
+#print axioms odd_value
 
 #print axioms conjecture_iff_star_certificates
 #print axioms affine_interior_profile
