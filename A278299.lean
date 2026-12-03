@@ -5991,57 +5991,71 @@ private theorem odd_label_bounds (k x y : Nat) (hk : 7≤k) :
     all_goals first | exact body | (dsimp [valid]; omega)
   exact ⟨pos.2,by have := pos.1; omega⟩
 
-private def oddGridBody (k : Nat) := (List.range (2*k+1)).map (oddGridRow k)
+section
+variable (color : Nat → Nat → Nat → Nat)
 
-private theorem oddGrid_split (k : Nat) :
-    oddGrid k=oddGridBody k ++ [oddGridRow k (2*k+1)] := by
+private def cutGridRow (k i : Nat) : Row :=
+  (List.range (2*k+2)).map fun j => color k (2*k+1-j) (2*k+1-i)
+
+private def cutGrid (k : Nat) : Board := (List.range (2*k+2)).map (cutGridRow color k)
+
+private def cutGridBody (k : Nat) := (List.range (2*k+1)).map (cutGridRow color k)
+
+private theorem cutGrid_split (k : Nat) :
+    cutGrid color k=cutGridBody color k ++ [cutGridRow color k (2*k+1)] := by
   change (List.range ((2*k+1)+1)).map _ = _
-  simp [List.range_succ,oddGridBody]
+  simp [List.range_succ,cutGridBody]
 
-private theorem oddGrid_body_rows (k : Nat) (hk : 7≤k) {r : Row} (hr : r∈oddGridBody k) :
+variable (bounds : ∀ k x y, 7≤k → color k x y≤4*k+3 ∧
+  (color k x y=0 ↔ y=0 ∧ x≤k ∧ x≠k-1))
+
+include bounds in
+private theorem cutGrid_body_rows (k : Nat) (hk : 7≤k) {r : Row} (hr : r∈cutGridBody color k) :
     r.length=2*k+2 ∧ ∀ c∈r,c≠0 := by
   obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hr
   have Y := List.mem_range.mp hi
-  refine ⟨by simp [oddGridRow],?_⟩
+  refine ⟨by simp [cutGridRow],?_⟩
   intro c hc
   obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
-  have h := (odd_label_bounds k (2*k+1-j) (2*k+1-i) hk).2
+  have h := (bounds k (2*k+1-j) (2*k+1-i) hk).2
   omega
 
-theorem oddGrid_connected (k : Nat) (hk : 7≤k) : Connected (oddGrid k) := by
-  rw [oddGrid_split]; apply connected_append_row
+include bounds in
+private theorem cutGrid_connected (k : Nat) (hk : 7≤k) : Connected (cutGrid color k) := by
+  rw [cutGrid_split color k]; apply connected_append_row
   · apply connected_full_rows
     · intro eq
       have len := congrArg List.length eq
-      simp [oddGridBody] at len
+      simp [cutGridBody] at len
     · intro r hr eq
-      have h := (oddGrid_body_rows k hk hr).1
+      have h := (cutGrid_body_rows color bounds k hk hr).1
       simp [eq] at h
-    · exact fun r hr => (oddGrid_body_rows k hk hr).2
+    · exact fun r hr => (cutGrid_body_rows color bounds k hk hr).2
   · intro p hp
     obtain ⟨⟨c,j⟩,hj,out⟩ := List.mem_filterMap.mp hp
     have len := (List.mem_zipIdx' hj).1
-    have jb : j<2*k+2 := by simpa [oddGridRow] using len
+    have jb : j<2*k+2 := by simpa [cutGridRow] using len
     by_cases zero : c=0
     · simp [zero] at out
-    · have point : (j,(oddGridBody k).length)=p := by simpa [zero] using out
+    · have point : (j,(cutGridBody color k).length)=p := by simpa [zero] using out
       subst p
-      refine ⟨(j,2*k),?_,by simp [oddGridBody,adjacent]⟩
-      apply site_of_entry (c := oddGridLabel k (2*k+1-j) (2*k+1-2*k))
-      · simp [entry,oddGridBody,oddGridRow,List.getElem?_map,
+      refine ⟨(j,2*k),?_,by simp [cutGridBody,adjacent]⟩
+      apply site_of_entry (c := color k (2*k+1-j) (2*k+1-2*k))
+      · simp [entry,cutGridBody,cutGridRow,List.getElem?_map,
           List.getElem?_range (by omega : 2*k<2*k+1),List.getElem?_range jb]
-      · have h := (odd_label_bounds k (2*k+1-j) (2*k+1-2*k) hk).2
+      · have h := (bounds k (2*k+1-j) (2*k+1-2*k) hk).2
         omega
 
-theorem oddGrid_area (k : Nat) (hk : 7≤k) :
-    area (oddGrid k)=target k := by
-  let f := fun j => oddGridLabel k (2*k+1-j) 0
+include bounds in
+private theorem cutGrid_area (k : Nat) (hk : 7≤k) :
+    area (cutGrid color k)=target k := by
+  let f := fun j => color k (2*k+1-j) 0
   have row (xs : List Nat) :
       cells (xs.map f) = (xs.filter (fun j => decide (j<k+1 ∨ j=k+2))).length := by
     induction xs with
     | nil => rfl
     | cons j xs ih =>
-      have h := (odd_label_bounds k (2*k+1-j) 0 hk).2
+      have h := (bounds k (2*k+1-j) 0 hk).2
       simp only [List.map_cons,cells,List.filter_cons,ih]
       by_cases valid : j<k+1 ∨ j=k+2
       · have H : f j≠0 := by dsimp [f]; omega
@@ -6067,13 +6081,20 @@ theorem oddGrid_area (k : Nat) (hk : 7≤k) :
     rw [tail,List.append_nil]
     change k+1+1=k+2
     omega
-  rw [oddGrid_split,area_append,area_full_rows (oddGridBody k) (2*k+2)
-    (fun _ h => (oddGrid_body_rows k hk h).1) (fun _ h => (oddGrid_body_rows k hk h).2)]
-  have last : cells (oddGridRow k (2*k+1))=k+2 := by
-    simpa only [oddGridRow,Nat.sub_self,f,strip] using row (List.range (2*k+2))
-  simp only [oddGridBody,List.length_map,List.length_range,area,last,target,Nat.add_mul,Nat.mul_add,
+  rw [cutGrid_split color k,area_append,area_full_rows (cutGridBody color k) (2*k+2)
+    (fun _ h => (cutGrid_body_rows color bounds k hk h).1) (fun _ h => (cutGrid_body_rows color bounds k hk h).2)]
+  have last : cells (cutGridRow color k (2*k+1))=k+2 := by
+    simpa only [cutGridRow,Nat.sub_self,f,strip] using row (List.range (2*k+2))
+  simp only [cutGridBody,List.length_map,List.length_range,area,last,target,Nat.add_mul,Nat.mul_add,
     Nat.one_mul,Nat.mul_one,Nat.mul_assoc,Nat.mul_left_comm k 2 k,Nat.add_zero]
   omega
+end
+
+theorem oddGrid_connected (k : Nat) (hk : 7≤k) : Connected (oddGrid k) :=
+  cutGrid_connected oddGridLabel odd_label_bounds k hk
+
+theorem oddGrid_area (k : Nat) (hk : 7≤k) : area (oddGrid k)=target k :=
+  cutGrid_area oddGridLabel odd_label_bounds k hk
 
 private def pairIndex (n : Nat) (p : Pair) := p.1 + (n+1)*p.2
 private def pairMask (n : Nat) : List Pair → Nat
@@ -6977,6 +6998,884 @@ theorem odd_value (k : Nat) (odd : k%2=1) : a (4*k+3)=target k :=
   (minimum_iff_value (by omega)).mp (odd_minimum k odd)
 
 #print axioms odd_value
+
+/-! For even parameters the boundary trades alternate between two parallel
+rows and their transposes. Lanes are indexed by j with 2*j < k. The tables
+separate the first three and the last three indices from the interior.
+The interior uses two independent natural parameters for the distances
+to the two ends, and four cases for their parities. -/
+namespace GridAffine
+
+section
+variable {N B : Type} (o : Ops N B)
+local infixl:65 " +ₙ " => o.add
+local infixl:65 " -ₙ " => o.sub
+local infix:50 " =ₙ " => o.eq
+local infix:50 " ≤ₙ " => o.le
+local infixr:35 " &ₙ " => o.both
+local infixr:30 " |ₙ " => o.either
+local notation "#" n => o.num n
+
+private def lanes (k x y : N) :=
+  o.cond ((x =ₙ ((o.scale 2 k) +ₙ (#1))) &ₙ ((k +ₙ (#3)) ≤ₙ y) &ₙ (y ≤ₙ ((o.scale 2 k) +ₙ (#1))) &ₙ ((o.mod y (#2)) =ₙ (#1))) (y -ₙ k) <|
+  o.cond ((y =ₙ (k +ₙ (#1))) &ₙ ((k +ₙ (#1)) ≤ₙ x) &ₙ (x ≤ₙ ((o.scale 2 k) -ₙ (#1))) &ₙ ((o.mod x (#2)) =ₙ (#1)) &ₙ ((o.mod (o.half x) (#2)) =ₙ (#1))) ((x +ₙ (#1)) +ₙ ((o.scale 2 k) +ₙ (#2))) <|
+  o.cond ((y =ₙ (k +ₙ (#1))) &ₙ ((k +ₙ (#2)) ≤ₙ x) &ₙ (x ≤ₙ (o.scale 2 k)) &ₙ ((o.mod x (#2)) =ₙ (#0)) &ₙ ((o.mod (o.half x) (#2)) =ₙ (#0))) x <|
+  o.cond ((x =ₙ (k +ₙ (#1))) &ₙ ((k +ₙ (#1)) ≤ₙ y) &ₙ (y ≤ₙ ((o.scale 2 k) -ₙ (#1))) &ₙ ((o.mod y (#2)) =ₙ (#1)) &ₙ ((o.mod (o.half y) (#2)) =ₙ (#1))) (((o.scale 2 k) +ₙ (#3)) -ₙ (y +ₙ (#1))) <|
+  o.cond ((x =ₙ (k +ₙ (#1))) &ₙ ((k +ₙ (#2)) ≤ₙ y) &ₙ (y ≤ₙ (o.scale 2 k)) &ₙ ((o.mod y (#2)) =ₙ (#0)) &ₙ ((o.mod (o.half y) (#2)) =ₙ (#0))) (y +ₙ ((o.scale 2 k) +ₙ (#2))) <|
+  o.cond ((y =ₙ (k +ₙ (#1))) &ₙ ((k +ₙ (#1)) ≤ₙ x) &ₙ (x ≤ₙ ((o.scale 2 k) -ₙ (#3))) &ₙ ((o.mod x (#2)) =ₙ (#1)) &ₙ ((o.mod (o.half x) (#2)) =ₙ (#0))) (((o.scale 2 k) -ₙ (#1)) -ₙ (x +ₙ (#1))) <|
+  o.cond ((x =ₙ (k +ₙ (#1))) &ₙ ((k +ₙ (#1)) ≤ₙ y) &ₙ (y ≤ₙ ((o.scale 2 k) -ₙ (#3))) &ₙ ((o.mod y (#2)) =ₙ (#1)) &ₙ ((o.mod (o.half y) (#2)) =ₙ (#0))) (((o.scale 2 k) -ₙ (#1)) -ₙ (y +ₙ (#1))) <|
+  o.cond ((y =ₙ (k +ₙ (#3))) &ₙ ((k +ₙ (#3)) ≤ₙ x) &ₙ (x ≤ₙ ((o.scale 2 k) -ₙ (#1))) &ₙ ((o.mod x (#2)) =ₙ (#1)) &ₙ ((o.mod (o.half x) (#2)) =ₙ (#1))) ((x -ₙ (#1)) +ₙ ((o.scale 2 k) +ₙ (#2))) <|
+  o.cond ((y =ₙ (k +ₙ (#3))) &ₙ ((k +ₙ (#4)) ≤ₙ x) &ₙ (x ≤ₙ (o.scale 2 k)) &ₙ ((o.mod x (#2)) =ₙ (#0)) &ₙ ((o.mod (o.half x) (#2)) =ₙ (#0))) (x -ₙ (#2)) <|
+  o.cond ((x =ₙ (k +ₙ (#3))) &ₙ ((k +ₙ (#3)) ≤ₙ y) &ₙ (y ≤ₙ ((o.scale 2 k) -ₙ (#1))) &ₙ ((o.mod y (#2)) =ₙ (#1)) &ₙ ((o.mod (o.half y) (#2)) =ₙ (#1))) (((o.scale 2 k) +ₙ (#3)) -ₙ (y -ₙ (#1))) <|
+  o.cond ((x =ₙ (k +ₙ (#3))) &ₙ ((k +ₙ (#4)) ≤ₙ y) &ₙ (y ≤ₙ (o.scale 2 k)) &ₙ ((o.mod y (#2)) =ₙ (#0)) &ₙ ((o.mod (o.half y) (#2)) =ₙ (#0))) ((y -ₙ (#2)) +ₙ ((o.scale 2 k) +ₙ (#2))) <|
+  before o k x y
+
+private def caps (k x y : N) :=
+  o.cond ((x =ₙ ((o.scale 2 k) -ₙ (#2))) &ₙ (y =ₙ (k +ₙ (#1)))) ((o.scale 2 k) -ₙ (#2)) <|
+  o.cond ((x =ₙ (k +ₙ (#1))) &ₙ (y =ₙ ((o.scale 2 k) -ₙ (#2)))) (o.scale 4 k) <|
+  o.cond ((x =ₙ ((o.scale 2 k) +ₙ (#1))) &ₙ (y =ₙ ((o.scale 2 k) +ₙ (#1)))) ((o.scale 3 k) +ₙ (#4)) <|
+  o.cond ((x =ₙ (#2)) &ₙ (y =ₙ (#1))) (k +ₙ (#1)) <|
+  o.cond ((x =ₙ (#1)) &ₙ (y =ₙ (#2))) (k +ₙ (#8)) <|
+  o.cond ((x =ₙ (k -ₙ (#5))) &ₙ (y =ₙ (k -ₙ (#2)))) (k +ₙ (#2)) <|
+  o.cond ((x =ₙ (k -ₙ (#5))) &ₙ (y =ₙ (k -ₙ (#1)))) ((o.scale 3 k) +ₙ (#4)) <|
+  o.cond ((x =ₙ (k -ₙ (#1))) &ₙ (y =ₙ k)) (k +ₙ (#8)) <|
+  o.cond ((x =ₙ (#2)) &ₙ (y =ₙ ((o.scale 2 k) -ₙ (#3)))) (k +ₙ (#1)) <|
+  o.cond ((x =ₙ (#3)) &ₙ (y =ₙ ((o.scale 2 k) -ₙ (#3)))) (k +ₙ (#3)) <|
+  o.cond (((x =ₙ (k +ₙ (#1))) &ₙ (y =ₙ (k +ₙ (#1)))) &ₙ ((o.mod (o.half k) (#2)) =ₙ (#1)) |ₙ ((x =ₙ (k +ₙ (#3))) &ₙ (y =ₙ (k +ₙ (#3)))) &ₙ ((o.mod (o.half k) (#2)) =ₙ (#0))) (k +ₙ (#1)) <|
+  lanes o k x y
+
+private def evenAfter (k x y : N) :=
+  o.cond (y =ₙ (#0)) (o.cond (x ≤ₙ k) (o.cond (x =ₙ (k -ₙ (#1))) (o.scale 4 k +ₙ (#3)) (#0))
+    (before o k x (#0))) (caps o k x y)
+end
+
+set_option maxHeartbeats 2000000 in
+private theorem lanes_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (lanes symbolic K X Y) (lanes natural k x y) := by
+  unfold lanes
+  repeat' first | assumption | (with_reducible apply before_ok) | (with_reducible apply lit_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 2000000 in
+private theorem caps_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (caps symbolic K X Y) (caps natural k x y) := by
+  unfold caps
+  repeat' first | assumption | (with_reducible apply lanes_ok) | (with_reducible apply before_ok) | (with_reducible apply lit_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+set_option maxHeartbeats 2000000 in
+private theorem evenAfter_ok {s t k x y K X Y} (hk : NRel s t K k) (hx : NRel s t X x) (hy : NRel s t Y y) :
+    NRel s t (evenAfter symbolic K X Y) (evenAfter natural k x y) := by
+  unfold evenAfter
+  repeat' first | assumption | (with_reducible apply caps_ok) | (with_reducible apply before_ok) | (with_reducible apply lit_ok) | (with_reducible apply add_ok) | (with_reducible apply sub_ok) | (with_reducible apply scale_ok) | (with_reducible apply half_ok) | (with_reducible apply mod_ok) | (with_reducible apply eq_ok) | (with_reducible apply le_ok) | (with_reducible apply both_ok) | (with_reducible apply either_ok) | (with_reducible apply cond_ok)
+
+private def evenLabel (k x y : Nat) := evenAfter natural k x y
+
+private theorem even_bounds (k x y : Nat) (hk : 7≤k) :
+    evenLabel k x y ≤ 4*k+3 ∧ (evenLabel k x y=0 ↔ y=0 ∧ x≤k ∧ x≠k-1) := by
+  have base := trade_label_bounds k y x
+  simp only [evenLabel,evenAfter,before_nat]
+  simp only [natural,beq_iff_eq,decide_eq_true_eq,id_eq,before_nat]
+  by_cases Y : y=0
+  · subst y
+    simp only [ite_true,true_and]
+    by_cases X : x≤k
+    · rw [if_pos X]; split <;> simp_all
+    · rw [if_neg X]; exact ⟨base.1,by rw [base.2]; simp [X]⟩
+  rw [if_neg Y]
+  change caps natural k x y ≤ _ ∧ (caps natural k x y=0 ↔ _)
+  let valid (c : Nat) := 0<c ∧ c≤4*k+3
+  have pick (P : Prop) [Decidable P] (a b : Nat) (yes : P → valid a) (no : valid b) :
+      valid (if P then a else b) := by split <;> simp_all
+  have body : valid (lanes natural k x y) := by
+    simp only [lanes,before_nat]
+    simp only [natural,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq,id_eq,before_nat]
+    have B : valid (tradeLabel k y x) := by dsimp [valid]; omega
+    repeat' first | exact B | apply pick
+    all_goals intro h; dsimp [valid]; omega
+  have good : valid (caps natural k x y) := by
+    simp only [caps,natural,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,decide_eq_true_eq,id_eq]
+    repeat' first | exact body | apply pick
+    all_goals intro h; dsimp [valid]; omega
+  exact ⟨good.2,by have := good.1; omega⟩
+
+end GridAffine
+
+/-- Target-area coloring for even parameters, in reversed stripe coordinates. -/
+def evenGrid (k : Nat) : Board := cutGrid GridAffine.evenLabel k
+
+theorem evenGrid_connected (k : Nat) (hk : 7≤k) : Connected (evenGrid k) :=
+  cutGrid_connected GridAffine.evenLabel GridAffine.even_bounds k hk
+
+theorem evenGrid_area (k : Nat) (hk : 7≤k) : area (evenGrid k)=target k :=
+  cutGrid_area GridAffine.evenLabel GridAffine.even_bounds k hk
+
+private theorem evenGrid_minimum_of_edges (k : Nat) (hk : 7≤k)
+    (cover : ∀ p∈required (4*k+3), p∈edges (evenGrid k)) :
+    IsMinimum (4*k+3) (target k) := by
+  refine ⟨⟨evenGrid k,⟨?_,evenGrid_connected k hk,cover⟩,evenGrid_area k hk⟩,lower_bound k⟩
+  intro r hr c hc
+  obtain ⟨i,_,rfl⟩ := List.mem_map.mp hr
+  obtain ⟨j,_,rfl⟩ := List.mem_map.mp hc
+  exact (GridAffine.even_bounds k _ _ hk).1
+
+namespace GridAffine
+
+private def evenAt (k : Form) (p : Site) := evenAfter symbolic (some k) (some p.x) (some p.y)
+
+private def checkEven (k : Form) (p : Site) (d : Dir) : Copy → Bool
+  | .outside => impossible (width k) p d
+  | .empty => legal (width k) p d &&
+      (agree (oldAt k p) (some (lit 0)) || agree (oldAt k (next p d)) (some (lit 0)))
+  | .link r e =>
+    legal (width k) p d && legal (width k) r e && wellInside (width k) r &&
+    wellInside (width k) (next r e) && agree (oldAt k p) (evenAt k r) &&
+    agree (oldAt k (next p d)) (evenAt k (next r e))
+
+
+private def checkedEvenFan (k : Form) (f : Fan) :=
+  checkEven k f.center .east f.east && checkEven k f.center .west f.west &&
+  checkEven k f.center .south f.south && checkEven k f.center .north f.north
+
+private theorem even_link (k : Nat) (p q : Point) (px : p.1<2*k+2) (py : p.2<2*k+2)
+    (qx : q.1<2*k+2) (qy : q.2<2*k+2) (step : adjacent p q=true) :
+    edge (evenLabel k p.1 p.2) (evenLabel k q.1 q.2) ⊆ edges (evenGrid k) := by
+  have atSite (r : Point) (rx : r.1<2*k+2) (ry : r.2<2*k+2) :
+      entry (evenGrid k) (stripePoint k r.2 r.1)=some (evenLabel k r.1 r.2) := by
+    rcases r with ⟨x,y⟩
+    simp [entry,evenGrid,cutGrid,cutGridRow,stripePoint,List.getElem?_map,
+      List.getElem?_range (by omega : 2*k+1-y<2*k+2),List.getElem?_range (by omega : 2*k+1-x<2*k+2),
+      show 2*k+1-(2*k+1-y)=y by omega,show 2*k+1-(2*k+1-x)=x by omega]
+  exact contact_of_adjacent_entries (atSite p px py) (atSite q qx qy)
+    ((compact_flip_adj k p q px py qx qy).mpr step)
+
+
+private theorem even_ok (k : Form) (p : Site) (s t : Nat) :
+    NRel s t (evenAt k p) (evenLabel (val k s t) (val p.x s t) (val p.y s t)) :=
+  evenAfter_ok (represented _ _ _) (represented _ _ _) (represented _ _ _)
+
+private def EvenReplays (k : Nat) (p : Point) := ∀ q : Point, q.1<2*k+2 → q.2<2*k+2 →
+  adjacent p q=true → edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges (evenGrid k)
+
+private theorem even_check_sound {k p d c} (pass : checkEven k p d c=true) (s t : Nat) (q : Point)
+    (qx : q.1<val (width k) s t) (qy : q.2<val (width k) s t)
+    (adj : directed (point p s t) q d) :
+    edge (tradeLabel (val k s t) (val p.y s t) (val p.x s t))
+      (tradeLabel (val k s t) q.2 q.1) ⊆ edges (evenGrid (val k s t)) := by
+  cases c with
+  | outside => exact False.elim (impossible_sound pass s t q qx qy adj)
+  | empty =>
+    obtain ⟨allowed,zero⟩ := Bool.and_eq_true_iff.mp pass
+    have Q := next_eq allowed s t q adj
+    subst q
+    have Z : NRel s t (some (lit 0)) 0 := lit_ok s t 0
+    rcases Bool.or_eq_true_iff.mp zero with A|B
+    · rw [agree_sound A (old_ok k p s t) Z]; simp [edge]
+    · have G := agree_sound B (old_ok k (next p d) s t) Z
+      change tradeLabel (val k s t) (point (next p d) s t).2 (point (next p d) s t).1=0 at G
+      rw [G]; simp [edge]
+  | link r e =>
+    simp only [checkEven,Bool.and_eq_true] at pass
+    obtain ⟨⟨⟨⟨⟨legalP,legalR⟩,inR⟩,inT⟩,A⟩,B⟩ := pass
+    have Q := next_eq legalP s t q adj
+    subst q
+    have P := agree_sound A (old_ok k p s t) (even_ok k r s t)
+    have S := agree_sound B (old_ok k (next p d) s t) (even_ok k (next r e) s t)
+    have R := inside_sound inR s t
+    have T := inside_sound inT s t
+    rw [width_val] at R T
+    change edge (tradeLabel _ _ _) (tradeLabel _ (val (next p d).y s t) (val (next p d).x s t)) ⊆ _
+    rw [P,S]
+    exact even_link _ (point r s t) (point (next r e) s t) R.1 R.2 T.1 T.2
+      (dir_adj (next_directed legalR s t))
+
+private theorem even_fan_sound {k f} (pass : checkedEvenFan k f=true) (s t : Nat) :
+    EvenReplays (val k s t) (point f.center s t) := by
+  simp only [checkedEvenFan,Bool.and_eq_true] at pass
+  obtain ⟨⟨⟨E,W⟩,S⟩,N⟩ := pass
+  intro q X Y step
+  rw [←width_val] at X Y
+  simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at step
+  rcases step with ⟨x,h|h⟩|⟨y,h|h⟩
+  · exact even_check_sound S s t q X Y ⟨x.symm,h.symm⟩
+  · exact even_check_sound N s t q X Y ⟨x.symm,h⟩
+  · exact even_check_sound E s t q X Y ⟨h.symm,y.symm⟩
+  · exact even_check_sound W s t q X Y ⟨h,y.symm⟩
+
+private theorem even_fans_sound {k : Form} {fs : List Fan} (good : fs.all (checkedEvenFan k)=true)
+    (s t : Nat) {p : Point} (mem : p∈fs.map (fun f => point f.center s t)) :
+    EvenReplays (val k s t) p := by
+  obtain ⟨f,hf,rfl⟩ := List.mem_map.mp mem
+  exact even_fan_sound (List.all_eq_true.mp good f hf) s t
+
+private def evE0 : List Fan := [
+  ⟨⟨⟨30,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨30,8,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .north),(.link ⟨⟨17,4,0⟩,⟨30,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨30,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨30,8,0⟩⟩,(.link ⟨⟨30,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨30,8,0⟩,⟨17,4,0⟩⟩ .north),(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨15,4,0⟩,⟨5,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨33,8,0⟩⟩,.outside,(.link ⟨⟨33,8,0⟩,⟨33,8,0⟩⟩ .west),.outside,(.link ⟨⟨33,8,0⟩,⟨33,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨2,0,0⟩,⟨1,0,0⟩⟩,(.link ⟨⟨11,4,0⟩,⟨15,4,0⟩⟩ .west),(.link ⟨⟨11,4,0⟩,⟨15,4,0⟩⟩ .east),(.link ⟨⟨11,4,0⟩,⟨15,4,0⟩⟩ .south),(.link ⟨⟨11,4,0⟩,⟨15,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨1,0,0⟩,⟨2,0,0⟩⟩,(.link ⟨⟨2,0,0⟩,⟨1,0,0⟩⟩ .south),(.link ⟨⟨2,0,0⟩,⟨29,8,0⟩⟩ .east),(.link ⟨⟨2,0,0⟩,⟨1,0,0⟩⟩ .east),(.link ⟨⟨2,0,0⟩,⟨1,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨11,4,0⟩,⟨14,4,0⟩⟩,(.link ⟨⟨3,0,0⟩,⟨29,8,0⟩⟩ .south),(.link ⟨⟨3,0,0⟩,⟨29,8,0⟩⟩ .north),(.link ⟨⟨0,0,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨3,0,0⟩,⟨29,8,0⟩⟩ .east)⟩,
+  ⟨⟨⟨11,4,0⟩,⟨15,4,0⟩⟩,(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .north),(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨15,4,0⟩,⟨16,4,0⟩⟩,(.link ⟨⟨2,0,0⟩,⟨29,8,0⟩⟩ .south),(.link ⟨⟨2,0,0⟩,⟨29,8,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨2,0,0⟩,⟨29,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨2,0,0⟩,⟨29,8,0⟩⟩,(.link ⟨⟨15,4,0⟩,⟨16,4,0⟩⟩ .south),(.link ⟨⟨15,4,0⟩,⟨16,4,0⟩⟩ .north),(.link ⟨⟨15,4,0⟩,⟨16,4,0⟩⟩ .east),(.link ⟨⟨15,4,0⟩,⟨16,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨3,0,0⟩,⟨29,8,0⟩⟩,(.link ⟨⟨11,4,0⟩,⟨14,4,0⟩⟩ .north),(.link ⟨⟨15,4,0⟩,⟨17,4,0⟩⟩ .north),(.link ⟨⟨11,4,0⟩,⟨14,4,0⟩⟩ .east),(.link ⟨⟨11,4,0⟩,⟨14,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .north)⟩]
+
+private def evL0_0 : List Fan := [
+  ⟨⟨⟨16,4,0⟩,⟨0,0,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨32,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨32,8,0⟩,⟨17,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨31,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .north),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨31,8,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨31,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .north),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨32,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨32,8,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨32,8,0⟩⟩ .north),(.link ⟨⟨17,4,0⟩,⟨32,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨32,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨31,8,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨32,8,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨32,8,0⟩,⟨17,4,0⟩⟩ .north),(.link ⟨⟨32,8,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨15,4,0⟩,⟨3,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨19,4,0⟩⟩,.outside,(.link ⟨⟨19,4,0⟩,⟨33,8,0⟩⟩ .north),(.link ⟨⟨31,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨31,8,0⟩,⟨17,4,0⟩⟩ .north)⟩]
+
+private def evH0_0 : List Fan := [
+  ⟨⟨⟨2,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨11,4,0⟩,⟨14,4,0⟩⟩ .south),.outside⟩,
+  ⟨⟨⟨17,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨20,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨20,4,0⟩⟩ .south),(.link ⟨⟨18,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨20,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨20,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨17,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨20,4,0⟩⟩,(.link ⟨⟨20,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨20,4,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨20,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨18,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨33,8,0⟩⟩,.outside,(.link ⟨⟨33,8,0⟩,⟨33,8,0⟩⟩ .west),.outside,(.link ⟨⟨33,8,0⟩,⟨33,8,0⟩⟩ .north)⟩]
+
+private def evL0_1 : List Fan := [
+  ⟨⟨⟨14,4,0⟩,⟨0,0,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .north),.empty,(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨29,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨21,4,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨21,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨29,8,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨4,0,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨31,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨29,8,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨29,8,0⟩⟩ .north),(.link ⟨⟨29,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨29,8,0⟩,⟨17,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨32,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨30,8,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨31,8,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨29,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨29,8,0⟩⟩ .west),(.link ⟨⟨29,8,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨29,8,0⟩,⟨17,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨32,8,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨30,8,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨30,8,0⟩,⟨17,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨21,4,0⟩⟩,.outside,(.link ⟨⟨31,8,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨31,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨31,8,0⟩,⟨19,4,0⟩⟩ .north)⟩]
+
+private def evH0_1 : List Fan := [
+  ⟨⟨⟨4,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨20,4,0⟩,⟨17,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨19,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨31,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨14,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨31,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨20,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨29,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨20,4,0⟩⟩ .north),(.link ⟨⟨17,4,0⟩,⟨20,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨20,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨14,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨20,4,0⟩⟩,(.link ⟨⟨20,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨20,4,0⟩,⟨17,4,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨22,4,0⟩⟩ .south),(.link ⟨⟨15,4,0⟩,⟨15,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨31,8,0⟩⟩,.outside,(.link ⟨⟨19,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨17,4,0⟩⟩ .north)⟩]
+
+private def evL0_2 : List Fan := [
+  ⟨⟨⟨12,4,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨28,8,0⟩,⟨17,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨27,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨27,8,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨6,0,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨27,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨28,8,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨21,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨28,8,0⟩⟩ .north),(.link ⟨⟨17,4,0⟩,⟨28,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨28,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨27,8,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨6,0,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨27,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨28,8,0⟩⟩,(.link ⟨⟨28,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨28,8,0⟩,⟨17,4,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨30,8,0⟩⟩ .south),(.link ⟨⟨15,4,0⟩,⟨7,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨23,4,0⟩⟩,.outside,(.link ⟨⟨27,8,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨27,8,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨27,8,0⟩,⟨17,4,0⟩⟩ .north)⟩]
+
+private def evH0_2 : List Fan := [
+  ⟨⟨⟨6,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨21,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨29,8,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨29,8,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨29,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨21,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨15,4,0⟩,⟨12,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨23,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨21,4,0⟩⟩ .north),(.link ⟨⟨21,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨17,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨24,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨24,4,0⟩⟩ .south),(.link ⟨⟨22,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨24,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨24,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨23,4,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨21,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨21,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨17,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨24,4,0⟩⟩,(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨22,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,0⟩,⟨29,8,0⟩⟩,.outside,(.link ⟨⟨23,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨23,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨23,4,0⟩,⟨19,4,0⟩⟩ .north)⟩]
+
+private def evE2 : List Fan := [
+  ⟨⟨⟨34,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨34,8,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨36,8,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨34,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨34,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨34,8,0⟩⟩,(.link ⟨⟨34,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨34,8,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨36,8,0⟩,⟨21,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨5,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨37,8,0⟩⟩,.outside,(.link ⟨⟨37,8,0⟩,⟨37,8,0⟩⟩ .west),.outside,(.link ⟨⟨37,8,0⟩,⟨37,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨2,0,0⟩,⟨1,0,0⟩⟩,(.link ⟨⟨13,4,0⟩,⟨17,4,0⟩⟩ .west),(.link ⟨⟨13,4,0⟩,⟨17,4,0⟩⟩ .east),(.link ⟨⟨13,4,0⟩,⟨17,4,0⟩⟩ .south),(.link ⟨⟨13,4,0⟩,⟨17,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨1,0,0⟩,⟨2,0,0⟩⟩,(.link ⟨⟨2,0,0⟩,⟨1,0,0⟩⟩ .south),(.link ⟨⟨2,0,0⟩,⟨33,8,0⟩⟩ .east),(.link ⟨⟨2,0,0⟩,⟨1,0,0⟩⟩ .east),(.link ⟨⟨2,0,0⟩,⟨1,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨13,4,0⟩,⟨16,4,0⟩⟩,(.link ⟨⟨3,0,0⟩,⟨33,8,0⟩⟩ .south),(.link ⟨⟨3,0,0⟩,⟨33,8,0⟩⟩ .north),(.link ⟨⟨0,0,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨3,0,0⟩,⟨33,8,0⟩⟩ .east)⟩,
+  ⟨⟨⟨13,4,0⟩,⟨17,4,0⟩⟩,(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .north),(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .east),(.link ⟨⟨1,0,0⟩,⟨2,0,0⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,0⟩,⟨18,4,0⟩⟩,(.link ⟨⟨2,0,0⟩,⟨33,8,0⟩⟩ .south),(.link ⟨⟨2,0,0⟩,⟨33,8,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨2,0,0⟩,⟨33,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨2,0,0⟩,⟨33,8,0⟩⟩,(.link ⟨⟨17,4,0⟩,⟨18,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨18,4,0⟩⟩ .north),(.link ⟨⟨17,4,0⟩,⟨18,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨18,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨3,0,0⟩,⟨33,8,0⟩⟩,(.link ⟨⟨13,4,0⟩,⟨16,4,0⟩⟩ .north),(.link ⟨⟨17,4,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨13,4,0⟩,⟨16,4,0⟩⟩ .east),(.link ⟨⟨13,4,0⟩,⟨16,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩]
+
+private def evL2_0 : List Fan := [
+  ⟨⟨⟨18,4,0⟩,⟨0,0,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨36,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨36,8,0⟩,⟨19,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨35,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .north),(.link ⟨⟨37,8,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨21,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨35,8,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨21,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨35,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .north),(.link ⟨⟨37,8,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨21,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨36,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨36,8,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨36,8,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨36,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨36,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨35,8,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨35,8,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨2,0,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨21,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨36,8,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨36,8,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨36,8,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨17,4,0⟩,⟨3,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨21,4,0⟩⟩,.outside,(.link ⟨⟨21,4,0⟩,⟨37,8,0⟩⟩ .north),(.link ⟨⟨35,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨35,8,0⟩,⟨19,4,0⟩⟩ .north)⟩]
+
+private def evH2_0 : List Fan := [
+  ⟨⟨⟨2,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨13,4,0⟩,⟨16,4,0⟩⟩ .south),.outside⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨20,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨35,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨20,4,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨20,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨20,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨20,4,0⟩⟩,(.link ⟨⟨20,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨20,4,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨21,4,0⟩,⟨22,4,0⟩⟩ .south),(.link ⟨⟨20,4,0⟩,⟨19,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨37,8,0⟩⟩,.outside,(.link ⟨⟨37,8,0⟩,⟨37,8,0⟩⟩ .west),.outside,(.link ⟨⟨37,8,0⟩,⟨37,8,0⟩⟩ .north)⟩]
+
+private def evL2_1 : List Fan := [
+  ⟨⟨⟨16,4,0⟩,⟨0,0,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨21,4,0⟩⟩ .north),.empty,(.link ⟨⟨36,8,0⟩,⟨21,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨33,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨35,8,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨37,8,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨33,8,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨35,8,0⟩⟩ .east),(.link ⟨⟨21,4,0⟩,⟨35,8,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨4,0,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨35,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨35,8,0⟩,⟨21,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨33,8,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨33,8,0⟩⟩ .north),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨36,8,0⟩,⟨21,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨36,8,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨34,8,0⟩⟩ .north),(.link ⟨⟨21,4,0⟩,⟨36,8,0⟩⟩ .east),(.link ⟨⟨21,4,0⟩,⟨36,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨21,4,0⟩,⟨35,8,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨33,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨33,8,0⟩⟩ .west),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨33,8,0⟩,⟨19,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨21,4,0⟩,⟨36,8,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨36,8,0⟩,⟨21,4,0⟩⟩ .north),(.link ⟨⟨34,8,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨34,8,0⟩,⟨19,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨23,4,0⟩⟩,.outside,(.link ⟨⟨35,8,0⟩,⟨21,4,0⟩⟩ .west),(.link ⟨⟨35,8,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨35,8,0⟩,⟨21,4,0⟩⟩ .north)⟩]
+
+private def evH2_1 : List Fan := [
+  ⟨⟨⟨4,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨24,4,0⟩,⟨21,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨21,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨35,8,0⟩⟩ .west),(.link ⟨⟨37,8,0⟩,⟨35,8,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨35,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨21,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨23,4,0⟩⟩ .east),(.link ⟨⟨21,4,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨16,4,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨23,4,0⟩,⟨21,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨19,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨21,4,0⟩⟩ .north),(.link ⟨⟨21,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨19,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨24,4,0⟩,⟨21,4,0⟩⟩,(.link ⟨⟨21,4,0⟩,⟨24,4,0⟩⟩ .south),(.link ⟨⟨22,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨21,4,0⟩,⟨24,4,0⟩⟩ .east),(.link ⟨⟨21,4,0⟩,⟨24,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨21,4,0⟩,⟨23,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨21,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨21,4,0⟩⟩ .west),(.link ⟨⟨19,4,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨21,4,0⟩,⟨19,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨21,4,0⟩,⟨24,4,0⟩⟩,(.link ⟨⟨24,4,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨24,4,0⟩,⟨21,4,0⟩⟩ .north),(.link ⟨⟨24,4,0⟩,⟨21,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨22,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨35,8,0⟩⟩,.outside,(.link ⟨⟨23,4,0⟩,⟨21,4,0⟩⟩ .west),(.link ⟨⟨23,4,0⟩,⟨21,4,0⟩⟩ .south),(.link ⟨⟨23,4,0⟩,⟨21,4,0⟩⟩ .north)⟩]
+
+private def evL2_2 : List Fan := [
+  ⟨⟨⟨14,4,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨31,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨25,4,0⟩⟩ .west),(.link ⟨⟨37,8,0⟩,⟨25,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨25,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨31,8,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨6,0,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨31,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨25,4,0⟩⟩ .west),(.link ⟨⟨37,8,0⟩,⟨25,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨25,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨32,8,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨23,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨32,8,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨31,8,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨6,0,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨31,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨32,8,0⟩⟩,(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨32,8,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨21,4,0⟩,⟨34,8,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨7,0,0⟩⟩ .north)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨25,4,0⟩⟩,.outside,(.link ⟨⟨31,8,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨31,8,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨31,8,0⟩,⟨19,4,0⟩⟩ .north)⟩]
+
+private def evH2_2 : List Fan := [
+  ⟨⟨⟨6,0,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨23,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨33,8,0⟩⟩ .west),(.link ⟨⟨37,8,0⟩,⟨33,8,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨33,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨23,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨14,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨23,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨33,8,0⟩⟩ .west),(.link ⟨⟨37,8,0⟩,⟨33,8,0⟩⟩ .south),(.link ⟨⟨37,8,0⟩,⟨33,8,0⟩⟩ .north)⟩,
+  ⟨⟨⟨24,4,0⟩,⟨19,4,0⟩⟩,(.link ⟨⟨36,8,0⟩,⟨31,8,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨24,4,0⟩⟩ .north),(.link ⟨⟨19,4,0⟩,⟨24,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨24,4,0⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨23,4,0⟩⟩,(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .east),(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .west),(.link ⟨⟨17,4,0⟩,⟨14,4,0⟩⟩ .south),(.link ⟨⟨19,4,0⟩,⟨23,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,0⟩,⟨24,4,0⟩⟩,(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨24,4,0⟩,⟨19,4,0⟩⟩ .north),(.link ⟨⟨21,4,0⟩,⟨26,4,0⟩⟩ .south),(.link ⟨⟨17,4,0⟩,⟨15,4,0⟩⟩ .north)⟩,
+  ⟨⟨⟨37,8,0⟩,⟨33,8,0⟩⟩,.outside,(.link ⟨⟨23,4,0⟩,⟨19,4,0⟩⟩ .west),(.link ⟨⟨23,4,0⟩,⟨19,4,0⟩⟩ .south),(.link ⟨⟨23,4,0⟩,⟨19,4,0⟩⟩ .north)⟩]
+
+private def evI00 : List Fan := [
+  ⟨⟨⟨8,4,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨21,8,4⟩,⟨15,4,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .south),(.link ⟨⟨29,8,8⟩,⟨23,4,8⟩⟩ .west),(.link ⟨⟨29,8,8⟩,⟨23,4,8⟩⟩ .south),(.link ⟨⟨29,8,8⟩,⟨23,4,8⟩⟩ .north)⟩,
+  ⟨⟨⟨15,4,4⟩,⟨21,8,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .west),(.link ⟨⟨13,4,4⟩,⟨8,0,4⟩⟩ .south),(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨23,8,4⟩,⟨17,4,4⟩⟩,(.link ⟨⟨21,8,4⟩,⟨15,4,4⟩⟩ .east),(.link ⟨⟨15,4,4⟩,⟨21,8,4⟩⟩ .north),(.link ⟨⟨21,8,4⟩,⟨15,4,4⟩⟩ .south),(.link ⟨⟨21,8,4⟩,⟨15,4,4⟩⟩ .north)⟩,
+  ⟨⟨⟨24,8,4⟩,⟨17,4,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨24,8,4⟩⟩ .south),(.link ⟨⟨22,8,4⟩,⟨15,4,4⟩⟩ .west),(.link ⟨⟨17,4,4⟩,⟨24,8,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨24,8,4⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,4⟩,⟨23,8,4⟩⟩,(.link ⟨⟨15,4,4⟩,⟨21,8,4⟩⟩ .east),(.link ⟨⟨15,4,4⟩,⟨21,8,4⟩⟩ .west),(.link ⟨⟨15,4,4⟩,⟨21,8,4⟩⟩ .south),(.link ⟨⟨21,8,4⟩,⟨15,4,4⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,4⟩,⟨24,8,4⟩⟩,(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .south),(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .north),(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .east),(.link ⟨⟨15,4,4⟩,⟨22,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨29,8,8⟩,⟨23,4,8⟩⟩,.outside,(.link ⟨⟨23,8,4⟩,⟨17,4,4⟩⟩ .west),(.link ⟨⟨23,8,4⟩,⟨17,4,4⟩⟩ .south),(.link ⟨⟨23,8,4⟩,⟨17,4,4⟩⟩ .north)⟩]
+
+private def evI01 : List Fan := [
+  ⟨⟨⟨10,4,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨25,8,4⟩,⟨17,4,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .south),(.link ⟨⟨33,8,8⟩,⟨25,4,8⟩⟩ .west),(.link ⟨⟨33,8,8⟩,⟨25,4,8⟩⟩ .south),(.link ⟨⟨33,8,8⟩,⟨25,4,8⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,4⟩,⟨25,8,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .east),(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .west),(.link ⟨⟨15,4,4⟩,⟨8,0,4⟩⟩ .south),(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨27,8,4⟩,⟨19,4,4⟩⟩,(.link ⟨⟨25,8,4⟩,⟨17,4,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨25,8,4⟩⟩ .north),(.link ⟨⟨25,8,4⟩,⟨17,4,4⟩⟩ .south),(.link ⟨⟨25,8,4⟩,⟨17,4,4⟩⟩ .north)⟩,
+  ⟨⟨⟨28,8,4⟩,⟨19,4,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨28,8,4⟩⟩ .south),(.link ⟨⟨26,8,4⟩,⟨17,4,4⟩⟩ .west),(.link ⟨⟨19,4,4⟩,⟨28,8,4⟩⟩ .east),(.link ⟨⟨19,4,4⟩,⟨28,8,4⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,4⟩,⟨27,8,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨25,8,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨25,8,4⟩⟩ .west),(.link ⟨⟨17,4,4⟩,⟨25,8,4⟩⟩ .south),(.link ⟨⟨25,8,4⟩,⟨17,4,4⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,4⟩,⟨28,8,4⟩⟩,(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .south),(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .north),(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨26,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,8⟩,⟨25,4,8⟩⟩,.outside,(.link ⟨⟨27,8,4⟩,⟨19,4,4⟩⟩ .west),(.link ⟨⟨27,8,4⟩,⟨19,4,4⟩⟩ .south),(.link ⟨⟨27,8,4⟩,⟨19,4,4⟩⟩ .north)⟩]
+
+private def evI10 : List Fan := [
+  ⟨⟨⟨8,4,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨23,8,4⟩,⟨17,4,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .south),(.link ⟨⟨33,8,8⟩,⟨27,4,8⟩⟩ .west),(.link ⟨⟨33,8,8⟩,⟨27,4,8⟩⟩ .south),(.link ⟨⟨33,8,8⟩,⟨27,4,8⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,4⟩,⟨23,8,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .west),(.link ⟨⟨15,4,4⟩,⟨10,0,4⟩⟩ .south),(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨23,8,4⟩,⟨17,4,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .south),(.link ⟨⟨33,8,8⟩,⟨27,4,8⟩⟩ .west),(.link ⟨⟨33,8,8⟩,⟨27,4,8⟩⟩ .south),(.link ⟨⟨33,8,8⟩,⟨27,4,8⟩⟩ .north)⟩,
+  ⟨⟨⟨24,8,4⟩,⟨17,4,4⟩⟩,(.link ⟨⟨32,8,8⟩,⟨25,4,8⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨24,8,4⟩⟩ .north),(.link ⟨⟨17,4,4⟩,⟨24,8,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨24,8,4⟩⟩ .west)⟩,
+  ⟨⟨⟨17,4,4⟩,⟨23,8,4⟩⟩,(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .east),(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .west),(.link ⟨⟨15,4,4⟩,⟨10,0,4⟩⟩ .south),(.link ⟨⟨17,4,4⟩,⟨23,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨17,4,4⟩,⟨24,8,4⟩⟩,(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .south),(.link ⟨⟨24,8,4⟩,⟨17,4,4⟩⟩ .north),(.link ⟨⟨19,4,4⟩,⟨26,8,4⟩⟩ .south),(.link ⟨⟨15,4,4⟩,⟨11,0,4⟩⟩ .north)⟩,
+  ⟨⟨⟨33,8,8⟩,⟨27,4,8⟩⟩,.outside,(.link ⟨⟨23,8,4⟩,⟨17,4,4⟩⟩ .west),(.link ⟨⟨23,8,4⟩,⟨17,4,4⟩⟩ .south),(.link ⟨⟨23,8,4⟩,⟨17,4,4⟩⟩ .north)⟩]
+
+private def evI11 : List Fan := [
+  ⟨⟨⟨10,4,0⟩,⟨0,0,0⟩⟩,.empty,.empty,(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .west),.outside⟩,
+  ⟨⟨⟨27,8,4⟩,⟨19,4,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .south),(.link ⟨⟨37,8,8⟩,⟨29,4,8⟩⟩ .west),(.link ⟨⟨37,8,8⟩,⟨29,4,8⟩⟩ .south),(.link ⟨⟨37,8,8⟩,⟨29,4,8⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,4⟩,⟨27,8,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .east),(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .west),(.link ⟨⟨17,4,4⟩,⟨10,0,4⟩⟩ .south),(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨27,8,4⟩,⟨19,4,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .south),(.link ⟨⟨37,8,8⟩,⟨29,4,8⟩⟩ .west),(.link ⟨⟨37,8,8⟩,⟨29,4,8⟩⟩ .south),(.link ⟨⟨37,8,8⟩,⟨29,4,8⟩⟩ .north)⟩,
+  ⟨⟨⟨28,8,4⟩,⟨19,4,4⟩⟩,(.link ⟨⟨36,8,8⟩,⟨27,4,8⟩⟩ .east),(.link ⟨⟨19,4,4⟩,⟨28,8,4⟩⟩ .north),(.link ⟨⟨19,4,4⟩,⟨28,8,4⟩⟩ .east),(.link ⟨⟨19,4,4⟩,⟨28,8,4⟩⟩ .west)⟩,
+  ⟨⟨⟨19,4,4⟩,⟨27,8,4⟩⟩,(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .east),(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .west),(.link ⟨⟨17,4,4⟩,⟨10,0,4⟩⟩ .south),(.link ⟨⟨19,4,4⟩,⟨27,8,4⟩⟩ .north)⟩,
+  ⟨⟨⟨19,4,4⟩,⟨28,8,4⟩⟩,(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .south),(.link ⟨⟨28,8,4⟩,⟨19,4,4⟩⟩ .north),(.link ⟨⟨21,4,4⟩,⟨30,8,4⟩⟩ .south),(.link ⟨⟨17,4,4⟩,⟨11,0,4⟩⟩ .north)⟩,
+  ⟨⟨⟨37,8,8⟩,⟨29,4,8⟩⟩,.outside,(.link ⟨⟨27,8,4⟩,⟨19,4,4⟩⟩ .west),(.link ⟨⟨27,8,4⟩,⟨19,4,4⟩⟩ .south),(.link ⟨⟨27,8,4⟩,⟨19,4,4⟩⟩ .north)⟩]
+
+private theorem okE0 : evE0.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okL0_0 : evL0_0.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okH0_0 : evH0_0.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okL0_1 : evL0_1.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okH0_1 : evH0_1.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okL0_2 : evL0_2.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okH0_2 : evH0_2.all (checkedEvenFan ⟨16,4,0⟩)=true := by decide
+private theorem okE2 : evE2.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okL2_0 : evL2_0.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okH2_0 : evH2_0.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okL2_1 : evL2_1.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okH2_1 : evH2_1.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okL2_2 : evL2_2.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okH2_2 : evH2_2.all (checkedEvenFan ⟨18,4,0⟩)=true := by decide
+private theorem okI00 : evI00.all (checkedEvenFan ⟨14,4,4⟩)=true := by decide
+private theorem okI01 : evI01.all (checkedEvenFan ⟨16,4,4⟩)=true := by decide
+private theorem okI10 : evI10.all (checkedEvenFan ⟨16,4,4⟩)=true := by decide
+private theorem okI11 : evI11.all (checkedEvenFan ⟨18,4,4⟩)=true := by decide
+
+private def evenEnds (k : Nat) : List Point :=
+  let p := if k/2%2=1 then k+1 else k+3
+  [(2*k-2,k+1),(k+1,2*k-2),(2*k+1,2*k+1),(2,1),(1,2),(k-5,k-2),
+   (k-5,k-1),(k-1,k),(2,2*k-3),(3,2*k-3),(p,p)]
+
+private def evenLanes (k j : Nat) : List Point :=
+  let u := 2*k-2*j
+  let v := k+1
+  let h := 2*(j%2)
+  [(k-2*j,0),(u-1,v),(v,u-1),(u-1+h,v+h),(u+h,v+h),(v+h,u-1+h),(v+h,u+h),
+   (2*k+1,k+2*j+3)]
+
+private theorem laneE0 (s : Nat) {p : Point} (mem : p∈evenEnds (16+4*s)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evE0.map (fun f => point f.center s 0)=evenEnds (16+4*s) := by
+    have P : (16+4*s)/2%2=0 := by omega
+    simp only [evE0,point,val,evenEnds,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okE0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneL0_0 (s : Nat) {p : Point} (mem : p∈evenLanes (16+4*s) (0)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evL0_0.map (fun f => point f.center s 0)=evenLanes (16+4*s) (0) := by
+    have P : (0)%2=0 := by omega
+    simp only [evL0_0,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okL0_0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneH0_0 (s : Nat) {p : Point} (mem : p∈evenLanes (16+4*s) (7+2*s)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evH0_0.map (fun f => point f.center s 0)=evenLanes (16+4*s) (7+2*s) := by
+    have P : (7+2*s)%2=1 := by omega
+    simp only [evH0_0,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okH0_0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneL0_1 (s : Nat) {p : Point} (mem : p∈evenLanes (16+4*s) (1)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evL0_1.map (fun f => point f.center s 0)=evenLanes (16+4*s) (1) := by
+    have P : (1)%2=1 := by omega
+    simp only [evL0_1,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okL0_1 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneH0_1 (s : Nat) {p : Point} (mem : p∈evenLanes (16+4*s) (6+2*s)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evH0_1.map (fun f => point f.center s 0)=evenLanes (16+4*s) (6+2*s) := by
+    have P : (6+2*s)%2=0 := by omega
+    simp only [evH0_1,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okH0_1 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneL0_2 (s : Nat) {p : Point} (mem : p∈evenLanes (16+4*s) (2)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evL0_2.map (fun f => point f.center s 0)=evenLanes (16+4*s) (2) := by
+    have P : (2)%2=0 := by omega
+    simp only [evL0_2,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okL0_2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneH0_2 (s : Nat) {p : Point} (mem : p∈evenLanes (16+4*s) (5+2*s)) :
+    EvenReplays (16+4*s) p := by
+  have coords : evH0_2.map (fun f => point f.center s 0)=evenLanes (16+4*s) (5+2*s) := by
+    have P : (5+2*s)%2=1 := by omega
+    simp only [evH0_2,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okH0_2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneE2 (s : Nat) {p : Point} (mem : p∈evenEnds (18+4*s)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evE2.map (fun f => point f.center s 0)=evenEnds (18+4*s) := by
+    have P : (18+4*s)/2%2=1 := by omega
+    simp only [evE2,point,val,evenEnds,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okE2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneL2_0 (s : Nat) {p : Point} (mem : p∈evenLanes (18+4*s) (0)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evL2_0.map (fun f => point f.center s 0)=evenLanes (18+4*s) (0) := by
+    have P : (0)%2=0 := by omega
+    simp only [evL2_0,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okL2_0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneH2_0 (s : Nat) {p : Point} (mem : p∈evenLanes (18+4*s) (8+2*s)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evH2_0.map (fun f => point f.center s 0)=evenLanes (18+4*s) (8+2*s) := by
+    have P : (8+2*s)%2=0 := by omega
+    simp only [evH2_0,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okH2_0 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneL2_1 (s : Nat) {p : Point} (mem : p∈evenLanes (18+4*s) (1)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evL2_1.map (fun f => point f.center s 0)=evenLanes (18+4*s) (1) := by
+    have P : (1)%2=1 := by omega
+    simp only [evL2_1,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okL2_1 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneH2_1 (s : Nat) {p : Point} (mem : p∈evenLanes (18+4*s) (7+2*s)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evH2_1.map (fun f => point f.center s 0)=evenLanes (18+4*s) (7+2*s) := by
+    have P : (7+2*s)%2=1 := by omega
+    simp only [evH2_1,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okH2_1 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneL2_2 (s : Nat) {p : Point} (mem : p∈evenLanes (18+4*s) (2)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evL2_2.map (fun f => point f.center s 0)=evenLanes (18+4*s) (2) := by
+    have P : (2)%2=0 := by omega
+    simp only [evL2_2,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okL2_2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneH2_2 (s : Nat) {p : Point} (mem : p∈evenLanes (18+4*s) (6+2*s)) :
+    EvenReplays (18+4*s) p := by
+  have coords : evH2_2.map (fun f => point f.center s 0)=evenLanes (18+4*s) (6+2*s) := by
+    have P : (6+2*s)%2=0 := by omega
+    simp only [evH2_2,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okH2_2 s 0 mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneI00 (s t : Nat) {p : Point} (mem : p∈evenLanes (14+4*s+4*t) (3+2*t)) :
+    EvenReplays (14+4*s+4*t) p := by
+  have coords : evI00.map (fun f => point f.center s t)=evenLanes (14+4*s+4*t) (3+2*t) := by
+    have P : (3+2*t)%2=1 := by omega
+    simp only [evI00,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okI00 s t mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneI01 (s t : Nat) {p : Point} (mem : p∈evenLanes (16+4*s+4*t) (3+2*t)) :
+    EvenReplays (16+4*s+4*t) p := by
+  have coords : evI01.map (fun f => point f.center s t)=evenLanes (16+4*s+4*t) (3+2*t) := by
+    have P : (3+2*t)%2=1 := by omega
+    simp only [evI01,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okI01 s t mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneI10 (s t : Nat) {p : Point} (mem : p∈evenLanes (16+4*s+4*t) (4+2*t)) :
+    EvenReplays (16+4*s+4*t) p := by
+  have coords : evI10.map (fun f => point f.center s t)=evenLanes (16+4*s+4*t) (4+2*t) := by
+    have P : (4+2*t)%2=0 := by omega
+    simp only [evI10,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okI10 s t mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem laneI11 (s t : Nat) {p : Point} (mem : p∈evenLanes (18+4*s+4*t) (4+2*t)) :
+    EvenReplays (18+4*s+4*t) p := by
+  have coords : evI11.map (fun f => point f.center s t)=evenLanes (18+4*s+4*t) (4+2*t) := by
+    have P : (4+2*t)%2=0 := by omega
+    simp only [evI11,point,val,evenLanes,P,List.map_cons,List.map_nil,List.cons.injEq,Prod.mk.injEq]
+    repeat' apply And.intro
+    all_goals first | rfl | trivial | omega | (simp <;> omega)
+  rw [←coords] at mem
+  have R := even_fans_sound okI11 s t mem
+  simpa only [val,Nat.zero_mul,Nat.add_zero] using R
+
+private theorem even_end_replays {k : Nat} (hk : 16≤k) (par : k%2=0) {p : Point}
+    (mem : p∈evenEnds k) : EvenReplays k p := by
+  have K : (∃ s, k=16+4*s) ∨ (∃ s, k=18+4*s) := by
+    by_cases z : k%4=0
+    · exact Or.inl ⟨(k-16)/4,by omega⟩
+    · exact Or.inr ⟨(k-18)/4,by omega⟩
+  rcases K with ⟨s,rfl⟩|⟨s,rfl⟩
+  · exact laneE0 s mem
+  · exact laneE2 s mem
+
+private theorem even_lane_replays {k j : Nat} (hk : 16≤k) (par : k%2=0) (hj : 2*j<k)
+    {p : Point} (mem : p∈evenLanes k j) : EvenReplays k p := by
+  by_cases side : j<3 ∨ k≤2*j+6
+  · have K : (∃ s, k=16+4*s) ∨ (∃ s, k=18+4*s) := by
+      by_cases z : k%4=0
+      · exact Or.inl ⟨(k-16)/4,by omega⟩
+      · exact Or.inr ⟨(k-18)/4,by omega⟩
+    rcases K with ⟨s,rfl⟩|⟨s,rfl⟩
+    · have J : j=0 ∨ j=1 ∨ j=2 ∨ j=7+2*s ∨ j=6+2*s ∨ j=5+2*s := by omega
+      rcases J with rfl|rfl|rfl|rfl|rfl|rfl
+      · exact laneL0_0 s mem
+      · exact laneL0_1 s mem
+      · exact laneL0_2 s mem
+      · exact laneH0_0 s mem
+      · exact laneH0_1 s mem
+      · exact laneH0_2 s mem
+    · have J : j=0 ∨ j=1 ∨ j=2 ∨ j=8+2*s ∨ j=7+2*s ∨ j=6+2*s := by omega
+      rcases J with rfl|rfl|rfl|rfl|rfl|rfl
+      · exact laneL2_0 s mem
+      · exact laneL2_1 s mem
+      · exact laneL2_2 s mem
+      · exact laneH2_0 s mem
+      · exact laneH2_1 s mem
+      · exact laneH2_2 s mem
+  let d := k/2-1-j
+  have D : k=2*(j+d+1) ∧ 3≤d ∧ 3≤j := by dsimp [d]; omega
+  have J : (∃ t, j=3+2*t) ∨ (∃ t, j=4+2*t) := by
+    by_cases z : j%2=1
+    · exact Or.inl ⟨(j-3)/2,by omega⟩
+    · exact Or.inr ⟨(j-4)/2,by omega⟩
+  have H : (∃ s, d=3+2*s) ∨ (∃ s, d=4+2*s) := by
+    by_cases z : d%2=1
+    · exact Or.inl ⟨(d-3)/2,by omega⟩
+    · exact Or.inr ⟨(d-4)/2,by omega⟩
+  rcases J with ⟨t,J⟩|⟨t,J⟩ <;> rcases H with ⟨s,H⟩|⟨s,H⟩
+  · have K : k=14+4*s+4*t := by omega
+    rw [K,J] at mem; rw [K]; exact laneI00 s t mem
+  · have K : k=16+4*s+4*t := by omega
+    rw [K,J] at mem; rw [K]; exact laneI01 s t mem
+  · have K : k=16+4*s+4*t := by omega
+    rw [K,J] at mem; rw [K]; exact laneI10 s t mem
+  · have K : k=18+4*s+4*t := by omega
+    rw [K,J] at mem; rw [K]; exact laneI11 s t mem
+
+private theorem branch_ne {P : Prop} [Decidable P] {a b z : Nat}
+    (h : (if P then a else b)≠z) : P ∨ b≠z := by
+  by_cases p : P
+  · exact Or.inl p
+  · exact Or.inr (by simpa only [if_neg p] using h)
+
+private theorem lane_changed {k x y : Nat} (hk : 16≤k) (even : k%2=0)
+    (diff : lanes natural k x y≠tradeLabel k y x) :
+    ∃ j, 2*j<k ∧ (x,y)∈evenLanes k j := by
+  simp only [lanes,before_nat] at diff
+  simp (config := {maxSteps := 100000}) only [natural,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq,id_eq] at diff
+  rcases branch_ne diff with h|diff
+  · let j := (y-k-3)/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    simp only [evenLanes,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(x+1))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=0 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-x)/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=0 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(y+1))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=0 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-y)/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=0 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(x+1))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=1 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(y+1))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=1 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(x-1))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=1 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(x-2))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=1 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(y-1))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=1 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; left; dsimp [j]; constructor <;> omega
+  rcases branch_ne diff with h|diff
+  · let j := (2*k-(y-2))/2
+    refine ⟨j, by dsimp [j]; omega, ?_⟩
+    have P : j%2=1 := by dsimp [j]; omega
+    simp only [evenLanes,P,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; left; dsimp [j]; constructor <;> omega
+  exact False.elim (diff rfl)
+
+private theorem caps_changed {k x y : Nat} (hk : 16≤k) (even : k%2=0)
+    (diff : caps natural k x y≠tradeLabel k y x) :
+    (x,y)∈evenEnds k ∨ ∃ j, 2*j<k ∧ (x,y)∈evenLanes k j := by
+  unfold caps at diff
+  simp (config := {maxSteps := 100000}) only [natural,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq,decide_eq_true_eq,id_eq] at diff
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; right; right; right; left; assumption
+  rcases branch_ne diff with h|diff
+  · left; simp only [evenEnds,List.mem_cons,Prod.mk.injEq]
+    right; right; right; right; right; right; right; right; right; right; left; split <;> constructor <;> omega
+  exact Or.inr (lane_changed hk even diff)
+
+private theorem even_changed {k x y : Nat} (hk : 16≤k) (even : k%2=0)
+    (diff : evenLabel k x y≠tradeLabel k y x) :
+    (x,y)∈evenEnds k ∨ ∃ j, 2*j<k ∧ (x,y)∈evenLanes k j := by
+  simp only [evenLabel,evenAfter,before_nat] at diff
+  simp (config := {maxSteps := 100000}) only [natural,beq_iff_eq,decide_eq_true_eq,id_eq] at diff
+  by_cases Y : y=0
+  · subst y; simp only [ite_true,eq_self] at diff
+    by_cases X : x≤k
+    · rw [if_pos X] at diff
+      have par : (k-x)%2=0 := by
+        apply Classical.byContradiction; intro h
+        exact diff (top_equal X (by omega))
+      have pos : 0<x := by
+        apply Classical.byContradiction; intro h
+        have Z : x=0 := by omega
+        subst x
+        have hh : stripeHalf k 0=k/2 := by
+          simp [stripeHalf,stripeZigzag,even]; omega
+        simp [tradeLabel,seamSlot,rimSlot,hh,show 0<k/2 by omega,
+          show 2*(k/2)≤k by omega,show 0≠k-1 by omega] at diff
+      refine Or.inr ⟨(k-x)/2,by omega,List.mem_cons.mpr (Or.inl ?_)⟩
+      apply Prod.ext <;> dsimp <;> omega
+    · simp [X] at diff
+  rw [if_neg Y] at diff
+  exact caps_changed hk even diff
+
+private theorem even_changed_replays {k : Nat} (hk : 16≤k) (par : k%2=0) (p : Point)
+    (diff : evenLabel k p.1 p.2≠tradeLabel k p.2 p.1) : EvenReplays k p := by
+  rcases p with ⟨x,y⟩
+  rcases even_changed hk par diff with E|⟨j,hj,M⟩
+  · exact even_end_replays hk par E
+  · exact even_lane_replays hk par hj M
+
+private theorem even_retains (k : Nat) (hk : 16≤k) (par : k%2=0) (p q : Point)
+    (px : p.1<2*k+2) (py : p.2<2*k+2) (qx : q.1<2*k+2) (qy : q.2<2*k+2)
+    (adj : adjacent p q=true) :
+    edge (tradeLabel k p.2 p.1) (tradeLabel k q.2 q.1) ⊆ edges (evenGrid k) := by
+  by_cases P : evenLabel k p.1 p.2=tradeLabel k p.2 p.1
+  · by_cases Q : evenLabel k q.1 q.2=tradeLabel k q.2 q.1
+    · rw [←P,←Q]
+      exact even_link k p q px py qx qy adj
+    · rw [edge_comm]
+      apply even_changed_replays hk par q Q p px py
+      simp only [adjacent,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at adj ⊢
+      omega
+  · exact even_changed_replays hk par p P q qx qy adj
+
+end GridAffine
+
+theorem evenGrid_covers (k : Nat) (hk : 16≤k) (par : k%2=0) :
+    ∀ z∈required (4*k+3), z∈edges (evenGrid k) :=
+  covers_of_traded_contacts k (GridAffine.even_retains k hk par)
+
+set_option exponentiation.threshold 8192 in
+private theorem evenGrid_initial (k : Nat) (lo : 10≤k) (hi : k≤14) (even : k%2=0) :
+    IsMinimum (4*k+3) (target k) := by
+  apply evenGrid_minimum_of_edges k (by omega)
+  apply pairMask_covers
+  have H : k=10 ∨ k=12 ∨ k=14 := by omega
+  rcases H with rfl|rfl|rfl <;> decide
+
+theorem even_minimum (k : Nat) (even : k%2=0) : IsMinimum (4*k+3) (target k) := by
+  by_cases small : k≤9
+  · exact verified_range k small
+  by_cases medium : k≤14
+  · exact evenGrid_initial k (by omega) medium even
+  exact evenGrid_minimum_of_edges k (by omega) (evenGrid_covers k (by omega) even)
+
+/-- Every parameter admits a connected grid of exactly the target area,
+and every grid realizing all color pairs has at least this many cells. -/
+theorem conjecture_proved : Conjecture := by
+  intro k
+  by_cases even : k%2=0
+  · exact even_minimum k even
+  · exact odd_minimum k (by omega)
+
+/-- The exact value of OEIS A278299 on the progression 3 modulo 4. -/
+theorem a_four_mul_add_three (k : Nat) :
+    a (4*k+3)=4*(k*k)+7*k+4 :=
+  (minimum_iff_value (by omega)).mp (conjecture_proved k)
+
+#print axioms conjecture_proved
+#print axioms a_four_mul_add_three
 
 #print axioms conjecture_iff_star_certificates
 #print axioms affine_interior_profile
